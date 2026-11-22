@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'preact/hooks'
 import { api } from '../api'
 import { formatTime } from '../format'
-import type { EnrollmentToken, ServerInfo, User } from '../types'
+import type { EnrollmentToken, ServerInfo, SetupCommands, User } from '../types'
 import { Confirm, Modal } from '../components/ui'
 
 export function Settings() {
   const [info, setInfo] = useState<ServerInfo | null>(null)
   const [tokens, setTokens] = useState<EnrollmentToken[]>([])
   const [creating, setCreating] = useState(false)
-  const [created, setCreated] = useState<string | null>(null)
+  const [created, setCreated] = useState<{ token: string; setup?: SetupCommands } | null>(null)
   const [revoking, setRevoking] = useState<EnrollmentToken | null>(null)
 
   const reload = () => api.enrollmentTokens().then(setTokens)
@@ -41,8 +41,8 @@ export function Settings() {
           </dl>
         )}
         <p class="hint">
-          Agents pin this fingerprint on enrollment. Pass it with <code>--fingerprint</code> so a rogue console on the LAN
-          cannot impersonate this one.
+          Agents pin this fingerprint on enrollment, so a rogue console on the LAN cannot impersonate this one. The
+          setup commands shown for a new token already include it.
         </p>
       </section>
 
@@ -103,25 +103,16 @@ export function Settings() {
       {creating && (
         <CreateToken
           onClose={() => setCreating(false)}
-          onCreated={(token) => {
+          onCreated={(res) => {
             setCreating(false)
-            setCreated(token)
+            setCreated(res)
             reload()
           }}
         />
       )}
       {created && info && (
         <Modal title="Enrollment token created" onClose={() => setCreated(null)} wide>
-          <p>Copy it now — it is not shown again.</p>
-          <pre class="code">{created}</pre>
-          <p>Install the agent on a client (as Administrator / root):</p>
-          <pre class="code">
-            {`proctornode-agent install --server ${serverURL} --enroll-token ${created}` +
-              (info.fingerprint ? ` --fingerprint ${info.fingerprint}` : '')}
-          </pre>
-          <p class="hint">
-            Omit <code>--server</code> to let the agent find this console by LAN discovery (UDP 8081).
-          </p>
+          <SetupInstructions info={info} serverURL={serverURL} token={created.token} setup={created.setup} />
           <div class="actions">
             <button class="btn btn-primary" onClick={() => setCreated(null)}>
               Done
@@ -145,7 +136,13 @@ export function Settings() {
   )
 }
 
-function CreateToken({ onClose, onCreated }: { onClose: () => void; onCreated: (token: string) => void }) {
+function CreateToken({
+  onClose,
+  onCreated,
+}: {
+  onClose: () => void
+  onCreated: (res: { token: string; setup?: SetupCommands }) => void
+}) {
   const [label, setLabel] = useState('')
   const [ttl, setTtl] = useState('24')
   const [error, setError] = useState('')
@@ -157,7 +154,7 @@ function CreateToken({ onClose, onCreated }: { onClose: () => void; onCreated: (
           e.preventDefault()
           try {
             const res = await api.createEnrollmentToken(label, Number(ttl))
-            onCreated(res.token)
+            onCreated(res)
           } catch (err) {
             setError((err as Error).message)
           }
@@ -185,6 +182,84 @@ function CreateToken({ onClose, onCreated }: { onClose: () => void; onCreated: (
         </div>
       </form>
     </Modal>
+  )
+}
+
+/** One-line client setup for a new token, plus the manual install as a fallback. */
+function SetupInstructions({
+  info,
+  serverURL,
+  token,
+  setup,
+}: {
+  info: ServerInfo
+  serverURL: string
+  token: string
+  setup?: SetupCommands
+}) {
+  const has = (os: string) => info.agent_platforms.some((p) => p.startsWith(os + '-'))
+  const missing = ['linux', 'windows'].filter((os) => !has(os))
+  const manual =
+    `proctornode-agent install --server ${serverURL} --enroll-token ${token}` +
+    (info.fingerprint ? ` --fingerprint ${info.fingerprint}` : '')
+  return (
+    <>
+      <p>Copy it now — it is not shown again. Paste one line on each client to download and install the agent.</p>
+      {setup && (
+        <>
+          <h3>Linux (as root)</h3>
+          <CopyBlock text={setup.linux} />
+          <h3>Windows (PowerShell as Administrator)</h3>
+          <CopyBlock text={setup.windows} />
+          <p class="hint">
+            The commands use <code>{setup.url}</code> and only trust this console's certificate. If clients reach the
+            console by another address, change it in the command. Windows needs the built-in Windows PowerShell 5.1,
+            not PowerShell 7.
+          </p>
+        </>
+      )}
+      {missing.length > 0 && (
+        <p class="error">
+          No {missing.join(' or ')} agent binary next to the console, so setup on {missing.join('/')} clients will fail.
+          Put <code>proctornode-agent-&lt;os&gt;-&lt;arch&gt;</code> files (from <code>make dist</code>) beside the
+          console executable, or start it with <code>--agents-dir</code>.
+        </p>
+      )}
+      <details>
+        <summary>Manual install (agent binary already on the client)</summary>
+        <p>Token:</p>
+        <CopyBlock text={token} />
+        <p>As Administrator / root:</p>
+        <CopyBlock text={manual} />
+        <p class="hint">
+          Omit <code>--server</code> to let the agent find this console by LAN discovery (UDP 8081).
+        </p>
+      </details>
+    </>
+  )
+}
+
+function CopyBlock({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div class="copy-block">
+      <pre class="code">{text}</pre>
+      <button
+        type="button"
+        class="btn btn-small"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(text)
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+          } catch {
+            // Clipboard API unavailable: the block is user-select: all, so select + copy still works.
+          }
+        }}
+      >
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+    </div>
   )
 }
 

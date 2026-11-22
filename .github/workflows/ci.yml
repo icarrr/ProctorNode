@@ -20,7 +20,8 @@ jobs:
         with:
           node-version: 22
       - name: Build web UI
-        run: cd web && npm ci && npm run build
+        # No lockfile is committed (package-lock.json is git-ignored); package.json pins exact versions.
+        run: cd web && npm install --no-audit --no-fund && npm run build
       - name: gofmt
         run: test -z "$(gofmt -l cmd internal web/embed.go)"
       - name: Vet (this OS and every agent target)

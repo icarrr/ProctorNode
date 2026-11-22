@@ -1,4 +1,5 @@
-# Installs the ProctorNode Agent as a Windows service.
+# Installs the ProctorNode Agent as a Windows service from a local binary (manual / offline
+# install). Normally, paste the one-line setup from the console (Settings → New token) instead.
 # Run in an elevated PowerShell next to the agent binary:
 #   .\install-agent.ps1 -Server https://192.168.10.10:8443 -Token <token> -Fingerprint <fp>
 # Omit -Server to let the agent find the console by LAN discovery.

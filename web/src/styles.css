@@ -194,6 +194,9 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--prima
 .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .75rem; }
 .modal-head h2 { margin: 0; font-size: 1.1rem; }
 .code { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: .75rem; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85rem; user-select: all; }
+.copy-block { position: relative; }
+.copy-block .code { padding-right: 4.5rem; }
+.copy-block .btn { position: absolute; top: .5rem; right: .5rem; }
 
 /* Login */
 .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }

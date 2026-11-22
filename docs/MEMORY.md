@@ -40,6 +40,14 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   room), so a copied machine id plus an enrollment token can't silently take over an approved device.
 - Removing a device revokes its token. If its agent still holds a valid enrollment token it
   re-enrolls as pending, so **revoke the token to keep a machine out**.
+- **One-line setup** (2026-11-22): clients paste a line from Settings → New token that fetches
+  `/install/{token}.sh|.ps1` (public, token checked read-only, fetch audited as INSTALL_SCRIPT_FETCHED).
+  Trust for the bootstrap download comes from the pasted line itself: `curl --pinnedpubkey sha256//<SPKI>`
+  on Linux, and a `ServerCertificateValidationCallback` comparing the cert SHA-256 on Windows PowerShell 5.1
+  (PS 7 ignores that callback, so it fails closed). The script embeds the SHA-256 of the agent binaries and
+  then calls the unchanged `install --server --enroll-token --fingerprint`. The binaries come from
+  `agents_dir` (default: the console executable's dir = the `make dist` layout); they are not embedded, which keeps
+  the console small. Rejected: `-k` without a pin (a LAN MITM could serve a script that runs as root).
 - Discovery beacons (UDP 8081) only provide an address. A pinned fingerprint protects against a
   rogue console, and the enrollment token protects against rogue agents.
 

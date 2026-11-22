@@ -35,8 +35,11 @@ type Server struct {
 	Files    *filetransfer.Store
 	Exams    *exam.Store
 	WebFS    fs.FS // built UI; nil disables static serving
-	Info     Info  // shown in the UI so operators can verify agents' pinned cert
-	Log      *slog.Logger
+	// AgentsDir holds agent binaries (proctornode-agent-<os>-<arch>[.exe]) served
+	// to the one-line setup scripts. Empty disables binary downloads.
+	AgentsDir string
+	Info      Info // shown in the UI so operators can verify agents' pinned cert
+	Log       *slog.Logger
 	// OnPasswordChanged (optional) runs after an operator changes their own password.
 	OnPasswordChanged func(username string)
 
@@ -45,13 +48,17 @@ type Server struct {
 	screens  *screenState
 	policies *policyAcks
 	throttle *auth.Throttle
+	hashes   *agentHashes
 }
 
 // Info is public metadata about this console.
 type Info struct {
 	Version     string   `json:"version"`
 	Fingerprint string   `json:"fingerprint"` // SHA-256 of the TLS cert, "" when plain HTTP
+	SPKIPin     string   `json:"spki_pin"`    // base64 SHA-256 of the cert's public key (curl --pinnedpubkey)
 	URLs        []string `json:"urls"`
+	// AgentPlatforms lists agent builds available for one-line setup; filled per request.
+	AgentPlatforms []string `json:"agent_platforms"`
 }
 
 // New builds a Server and hooks registry changes to browser pushes.
@@ -65,6 +72,7 @@ func New(s Server) *Server {
 	srv.screens = newScreenState()
 	srv.policies = &policyAcks{}
 	srv.throttle = auth.NewThrottle()
+	srv.hashes = &agentHashes{m: map[string]hashEntry{}}
 	srv.Registry.OnChange = srv.pushDevice
 	return srv
 }
@@ -94,6 +102,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/agent/register", s.handleAgentRegister)
 	mux.HandleFunc("GET /api/agent/ws", s.handleAgentWS)
 	mux.HandleFunc("GET /api/agent/transfers/{id}/content", s.handleAgentTransferContent)
+	mux.HandleFunc("GET /install/{file}", s.handleInstallScript)
+	mux.HandleFunc("GET /install/agent/{platform}", s.handleInstallAgent)
 
 	// Operator.
 	op := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(h)) }

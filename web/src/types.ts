@@ -84,7 +84,17 @@ export interface User {
 export interface ServerInfo {
   version: string
   fingerprint: string
+  spki_pin: string
   urls: string[]
+  /** Agent builds the console can hand out for one-line setup, e.g. "linux-amd64". */
+  agent_platforms: string[]
+}
+
+/** One-liners that download and install the agent from this console. */
+export interface SetupCommands {
+  url: string
+  linux: string
+  windows: string
 }
 
 export interface ProcessInfo {

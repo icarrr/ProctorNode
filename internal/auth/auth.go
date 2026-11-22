@@ -276,6 +276,20 @@ func (s *Service) UseEnrollmentToken(ctx context.Context, token string) error {
 	return nil
 }
 
+// CheckEnrollmentToken reports whether a token is currently valid, without
+// counting a use, and returns its label.
+func (s *Service) CheckEnrollmentToken(ctx context.Context, token string) (string, error) {
+	var label string
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT label FROM enrollment_tokens
+		WHERE token_hash = ? AND revoked = 0 AND (expires_at IS NULL OR expires_at > ?)`,
+		HashToken(token), s.Now().Unix()).Scan(&label)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrInvalidToken
+	}
+	return label, err
+}
+
 // ListEnrollmentTokens returns all tokens, newest first.
 func (s *Service) ListEnrollmentTokens(ctx context.Context) ([]EnrollmentToken, error) {
 	rows, err := s.DB.QueryContext(ctx,

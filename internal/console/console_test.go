@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -24,7 +25,8 @@ func TestInitialPasswordFileLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal("password file not written:", err)
 	}
-	if fi.Mode().Perm() != 0o600 {
+	// Windows has ACLs, not mode bits: Go reports 0666 for any writable file there.
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("password file mode %v, want 0600", fi.Mode().Perm())
 	}
 	b, _ := os.ReadFile(app.InitialPasswordFile())

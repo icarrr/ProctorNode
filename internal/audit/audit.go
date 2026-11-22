@@ -23,6 +23,7 @@ const (
 	ActionDeleteRoom        = "DELETE_ROOM"
 	ActionCreateEnrollToken = "CREATE_ENROLLMENT_TOKEN"
 	ActionRevokeEnrollToken = "REVOKE_ENROLLMENT_TOKEN"
+	ActionInstallScript     = "INSTALL_SCRIPT_FETCHED"
 	ActionCreateUser        = "CREATE_USER"
 	ActionChangePassword    = "CHANGE_PASSWORD"
 	ActionRestartDevice     = "RESTART_DEVICE"

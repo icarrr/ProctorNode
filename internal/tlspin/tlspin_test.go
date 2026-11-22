@@ -1,10 +1,13 @@
 package tlspin
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -48,5 +51,27 @@ func TestConfigPinning(t *testing.T) {
 	err := get(Config(Fingerprint([]byte("other")), nil))
 	if err == nil || !errors.Is(err, ErrMismatch) {
 		t.Fatalf("mismatch: got %v", err)
+	}
+}
+
+func TestSPKIPinAndHex(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer ts.Close()
+	cert := ts.Certificate()
+	pin, err := SPKIPin(cert.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	if want := base64.StdEncoding.EncodeToString(sum[:]); pin != want {
+		t.Fatalf("pin %s, want %s", pin, want)
+	}
+	if _, err := SPKIPin([]byte("junk")); err == nil {
+		t.Fatal("junk DER should fail")
+	}
+	fp := Fingerprint(cert.Raw)
+	h := Hex(fp)
+	if len(h) != 64 || h != strings.ToUpper(h) || !Equal(h, fp) {
+		t.Fatalf("bad hex %q for %s", h, fp)
 	}
 }

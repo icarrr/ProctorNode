@@ -124,13 +124,16 @@ func (a *App) Serve(ctx context.Context, opt ServeOptions) error {
 	cfg := a.Config
 
 	var tlsCfg *tls.Config
-	fingerprint := ""
+	fingerprint, spkiPin := "", ""
 	if !cfg.InsecureDev {
 		cert, err := loadOrCreateCert(a.Paths.Certs)
 		if err != nil {
 			return err
 		}
 		if fingerprint, err = tlspin.FromCert(cert); err != nil {
+			return err
+		}
+		if spkiPin, err = tlspin.SPKIPin(cert.Certificate[0]); err != nil {
 			return err
 		}
 		tlsCfg = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
@@ -148,7 +151,7 @@ func (a *App) Serve(ctx context.Context, opt ServeOptions) error {
 		ln = tls.NewListener(ln, tlsCfg)
 	}
 
-	info := server.Info{Version: server.Version, Fingerprint: fingerprint}
+	info := server.Info{Version: server.Version, Fingerprint: fingerprint, SPKIPin: spkiPin}
 	info.URLs = append(info.URLs, fmt.Sprintf("%s://localhost:%d", scheme, port))
 	for _, ip := range localIPs() {
 		info.URLs = append(info.URLs, fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(ip.String(), strconv.Itoa(port))))
@@ -158,7 +161,7 @@ func (a *App) Serve(ctx context.Context, opt ServeOptions) error {
 		Auth: a.Auth, Audit: a.Audit, Devices: a.Store, Registry: device.NewRegistry(),
 		Files: filetransfer.New(a.DB, a.Paths.Files),
 		Exams: exam.New(a.DB),
-		WebFS: opt.WebFS, Info: info, Log: log,
+		WebFS: opt.WebFS, Info: info, Log: log, AgentsDir: cfg.ResolveAgentsDir(),
 		OnPasswordChanged: func(username string) {
 			if username == "admin" {
 				a.RemoveInitialPasswordFile()
@@ -255,4 +258,31 @@ func (a *App) backupLoop(ctx context.Context, log *slog.Logger) {
 			check()
 		}
 	}
+}
+
+// SetupURL returns the console's certificate fingerprint and SPKI pin (both
+// "" in insecure-dev mode) and a best-guess client-facing URL (first LAN IP
+// and the configured port), for printing setup commands from the CLI.
+func (a *App) SetupURL() (url, fingerprint, pin string, err error) {
+	scheme := "https"
+	if a.Config.InsecureDev {
+		scheme = "http"
+	} else {
+		cert, err := loadOrCreateCert(a.Paths.Certs)
+		if err != nil {
+			return "", "", "", err
+		}
+		if fingerprint, err = tlspin.FromCert(cert); err != nil {
+			return "", "", "", err
+		}
+		if pin, err = tlspin.SPKIPin(cert.Certificate[0]); err != nil {
+			return "", "", "", err
+		}
+	}
+	_, port, _ := net.SplitHostPort(a.Config.Listen)
+	host := "localhost"
+	if ips := localIPs(); len(ips) > 0 {
+		host = ips[0].String()
+	}
+	return fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(host, port)), fingerprint, pin, nil
 }

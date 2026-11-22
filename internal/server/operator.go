@@ -71,7 +71,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.Info)
+	info := s.Info
+	info.AgentPlatforms = s.installPlatforms()
+	writeJSON(w, http.StatusOK, info)
 }
 
 // Devices ---------------------------------------------------------------------
@@ -301,7 +303,11 @@ func (s *Server) handleCreateEnrollToken(w http.ResponseWriter, r *http.Request)
 	}
 	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionCreateEnrollToken, rec.Label,
 		fmt.Sprintf("id=%d ttl_hours=%d", rec.ID, req.TTLHours), "")
-	writeJSON(w, http.StatusCreated, map[string]any{"token": token, "record": rec})
+	resp := map[string]any{"token": token, "record": rec}
+	if u := s.Info.preferredURL(); u != "" {
+		resp["setup"] = BuildSetupCommands(u, token, s.Info.Fingerprint, s.Info.SPKIPin)
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func (s *Server) handleRevokeEnrollToken(w http.ResponseWriter, r *http.Request) {

@@ -85,6 +85,7 @@ func cmdServe(args []string) error {
 	listen := fset.String("listen", "", "listen address, overrides config (e.g. :8443)")
 	insecure := fset.Bool("insecure-dev", false, "serve plain HTTP without TLS (development only)")
 	verbose := fset.Bool("v", false, "debug logging")
+	agentsDir := fset.String("agents-dir", "", "directory with agent binaries for one-line setup, overrides config (default: next to this executable)")
 	fset.Parse(args)
 
 	app, err := console.Open(*dataDir)
@@ -101,6 +102,9 @@ func cmdServe(args []string) error {
 	}
 	if *listen != "" {
 		app.Config.Listen = *listen
+	}
+	if *agentsDir != "" {
+		app.Config.AgentsDir = *agentsDir
 	}
 	if *insecure {
 		app.Config.InsecureDev = true
@@ -218,12 +222,13 @@ func promptPassword() (string, error) {
 
 func cmdToken(args []string) error {
 	if len(args) < 1 || args[0] != "create" {
-		return errors.New("usage: proctornode-console token create [--label L] [--ttl-hours N] [--data-dir DIR]")
+		return errors.New("usage: proctornode-console token create [--label L] [--ttl-hours N] [--server URL] [--data-dir DIR]")
 	}
 	fset := flag.NewFlagSet("token", flag.ExitOnError)
 	dataDir := dataDirFlag(fset)
 	label := fset.String("label", "", "label shown in the console, e.g. Room A")
 	ttl := fset.Int("ttl-hours", 0, "expiry in hours (0 = never)")
+	serverURL := fset.String("server", "", "console URL clients should use in the setup commands (default: first LAN address)")
 	fset.Parse(args[1:])
 
 	app, err := console.Open(*dataDir)
@@ -238,6 +243,19 @@ func cmdToken(args []string) error {
 	}
 	app.Audit.Record(ctx, "cli", audit.ActionCreateEnrollToken, rec.Label, fmt.Sprintf("id=%d ttl_hours=%d", rec.ID, *ttl), "")
 	fmt.Println(token)
+
+	url, fp, pin, err := app.SetupURL()
+	if err != nil {
+		return fmt.Errorf("token created, but reading the certificate failed: %w", err)
+	}
+	if *serverURL != "" {
+		url = *serverURL
+	}
+	// stdout stays just the token, so TOKEN=$(… token create) keeps working.
+	c := server.BuildSetupCommands(url, token, fp, pin)
+	fmt.Fprintf(os.Stderr, "\nSet up a client with one line (agent binaries must sit next to the console, or in --agents-dir):\n\n")
+	fmt.Fprintf(os.Stderr, "Linux (root):\n  %s\n\n", c.Linux)
+	fmt.Fprintf(os.Stderr, "Windows (Administrator PowerShell):\n  %s\n", c.Windows)
 	return nil
 }
 

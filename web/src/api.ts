@@ -4,6 +4,7 @@ import type {
   AuditEntry,
   Device,
   EnrollmentToken,
+  SetupCommands,
   Exam,
   ExamSettings,
   FileItem,
@@ -121,6 +122,9 @@ export const api = {
 
   enrollmentTokens: () => request<EnrollmentToken[]>('GET', '/api/enrollment-tokens'),
   createEnrollmentToken: (label: string, ttl_hours: number) =>
-    request<{ token: string; record: EnrollmentToken }>('POST', '/api/enrollment-tokens', { label, ttl_hours }),
+    request<{ token: string; record: EnrollmentToken; setup?: SetupCommands }>('POST', '/api/enrollment-tokens', {
+      label,
+      ttl_hours,
+    }),
   revokeEnrollmentToken: (id: number) => request<void>('DELETE', `/api/enrollment-tokens/${id}`),
 }

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -78,3 +79,18 @@ func FromCert(c tls.Certificate) (string, error) {
 	}
 	return Fingerprint(c.Certificate[0]), nil
 }
+
+// SPKIPin returns the base64 SHA-256 of a certificate's public key
+// (SubjectPublicKeyInfo), the format curl's --pinnedpubkey "sha256//…" takes.
+func SPKIPin(der []byte) (string, error) {
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(c.RawSubjectPublicKeyInfo)
+	return base64.StdEncoding.EncodeToString(sum[:]), nil
+}
+
+// Hex returns a fingerprint as upper-case hex without separators, the form
+// .NET's certificate hash strings use.
+func Hex(fp string) string { return strings.ToUpper(Normalize(fp)) }

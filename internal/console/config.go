@@ -27,6 +27,25 @@ type Config struct {
 	DiscoveryPort int `yaml:"discovery_port"`
 	// LogLevel is "info" (default) or "debug". Logs go to stderr and logs/console.log.
 	LogLevel string `yaml:"log_level"`
+	// AgentsDir holds the agent binaries (proctornode-agent-<os>-<arch>[.exe])
+	// that clients download through the one-line setup. Empty = the directory
+	// of the console executable, which matches the release (dist/) layout.
+	AgentsDir string `yaml:"agents_dir,omitempty"`
+}
+
+// ResolveAgentsDir returns AgentsDir, defaulting to the executable's directory.
+func (c Config) ResolveAgentsDir() string {
+	if c.AgentsDir != "" {
+		return c.AgentsDir
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	return filepath.Dir(exe)
 }
 
 // DefaultConfig matches PRD §26 (8443 HTTPS, 8080 HTTP).
