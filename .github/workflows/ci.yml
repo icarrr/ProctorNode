@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test, vet, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build web UI
+        run: cd web && npm ci && npm run build
+      - name: gofmt
+        run: test -z "$(gofmt -l cmd internal web/embed.go)"
+      - name: Vet (this OS and every agent target)
+        run: |
+          go vet ./...
+          for t in windows/amd64 windows/arm64 linux/amd64 linux/arm64; do
+            GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go vet ./...
+            GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go vet -tags desktoptest ./internal/platform/
+          done
+      - name: Go tests
+        run: go test -race ./...
+      - name: ChromeOS extension tests
+        run: cd extension && npm test
+      - name: Release binaries
+        run: |
+          mkdir -p dist
+          for t in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${t%/*}; arch=${t#*/}; ext=$([ $os = windows ] && echo .exe || true)
+            GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::8}" \
+              -o dist/proctornode-console-$os-$arch$ext ./cmd/console
+            if [ $os != darwin ]; then
+              GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::8}" \
+                -o dist/proctornode-agent-$os-$arch$ext ./cmd/agent
+            fi
+          done
+          (cd extension && zip -qr ../dist/proctornode-chromeos-agent.zip manifest.json managed_schema.json lock.html lock.js src)
+          (cd dist && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proctornode-dist
+          path: dist/
+
+  desktop-linux:
+    name: Real X11 desktop tests (Xvfb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Lock, capture, XTEST input, keymap, banner
+        run: xvfb-run -a -s "-screen 0 1280x800x24" go test -tags desktoptest -v ./internal/platform/
+
+  desktop-windows:
+    name: Real Windows desktop tests
+    runs-on: windows-latest
+    # GitHub's Windows runners normally have an interactive desktop; if the
+    # runner image ever lacks one, these tests fail without a code problem.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Unit tests
+        run: go test ./...
+      - name: Lock, GDI capture, SendInput, banner
+        run: go test -tags desktoptest -v ./internal/platform/

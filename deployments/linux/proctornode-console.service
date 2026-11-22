@@ -1,0 +1,23 @@
+# Optional: run the console as a systemd service on a Linux operator PC.
+#   sudo cp proctornode-console-linux-amd64 /usr/local/bin/proctornode-console
+#   sudo cp proctornode-console.service /etc/systemd/system/
+#   sudo systemctl enable --now proctornode-console
+#   journalctl -u proctornode-console   # first-run admin password is printed here
+# The agent installs its own unit with `proctornode-agent install`.
+[Unit]
+Description=ProctorNode Console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/proctornode-console serve --data-dir /var/lib/proctornode-console
+Restart=always
+RestartSec=3
+StateDirectory=proctornode-console
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/proctornode-console
+
+[Install]
+WantedBy=multi-user.target

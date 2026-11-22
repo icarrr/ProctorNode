@@ -1,0 +1,199 @@
+package agent
+
+import (
+	"errors"
+	"image"
+	"io"
+	"os"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/icarrr/proctornode/internal/helperipc"
+	"github.com/icarrr/proctornode/internal/platform"
+	"github.com/icarrr/proctornode/internal/protocol"
+	"github.com/icarrr/proctornode/internal/remote"
+)
+
+// RunSessionHelper is the main loop of `proctornode-agent session-helper`,
+// started by the service inside the user's session. It obeys the service
+// over stdin/stdout and exits (unlocking, hiding the banner, stopping
+// capture) when stdin closes, so a dead service never leaves state behind.
+func RunSessionHelper(in io.Reader, out io.Writer, d platform.Desktop, user string) error {
+	w := helperipc.NewWriter(out)
+	r := helperipc.NewReader(in)
+	st := &streamer{d: d, w: w}
+	defer d.Close()
+	defer d.Banner("")
+	defer d.Unlock()
+	defer st.stop()
+
+	if err := w.JSON(helperipc.THello, helperipc.Hello{Caps: d.Caps(), User: user, PID: os.Getpid()}); err != nil {
+		return err
+	}
+	for {
+		f, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch f.Type {
+		case helperipc.TLock:
+			var req helperipc.LockRequest
+			if err := f.Decode(&req); err != nil {
+				continue
+			}
+			var opErr error
+			if req.Locked {
+				opErr = d.Lock(req.Message)
+			} else {
+				opErr = d.Unlock()
+			}
+			ls := helperipc.LockState{Locked: req.Locked && opErr == nil}
+			if opErr != nil {
+				ls.Error = opErr.Error()
+			}
+			w.JSON(helperipc.TLockState, ls)
+
+		case helperipc.TScreenStart:
+			var p helperipc.ScreenRequest
+			if f.Decode(&p) == nil {
+				st.start(p)
+			}
+		case helperipc.TScreenStop:
+			st.stop()
+		case helperipc.TKeyframe:
+			st.keyframe.Store(true)
+
+		case helperipc.TInput:
+			var ev protocol.InputEvent
+			if f.Decode(&ev) == nil {
+				if err := d.Inject(ev); err != nil {
+					w.JSON(helperipc.TLog, helperipc.LogLine{Level: "debug", Msg: "inject: " + err.Error()})
+				}
+			}
+		case helperipc.TRemoteBegin:
+			var p helperipc.RemoteRequest
+			if f.Decode(&p) == nil {
+				d.Banner("Remote assistance active · Operator: " + p.Operator)
+			}
+		case helperipc.TRemoteEnd:
+			d.Banner("")
+
+		default:
+			w.JSON(helperipc.TLog, helperipc.LogLine{Level: "debug", Msg: "unhandled message " + f.Type})
+		}
+	}
+}
+
+// streamer runs the capture loop while a viewer is watching.
+type streamer struct {
+	d platform.Desktop
+	w *helperipc.Writer
+
+	mu       sync.Mutex
+	params   protocol.ScreenParams
+	quit     chan struct{}
+	done     chan struct{}
+	keyframe atomic.Bool
+}
+
+func (s *streamer) start(p protocol.ScreenParams) {
+	if p.FPS <= 0 || p.FPS > 30 {
+		p.FPS = 5
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.params = p
+	s.keyframe.Store(true) // new viewer or new profile: send everything
+	if s.quit != nil {
+		return // already running; the loop picks up new params
+	}
+	s.quit, s.done = make(chan struct{}), make(chan struct{})
+	go s.loop(s.quit, s.done)
+}
+
+func (s *streamer) stop() {
+	s.mu.Lock()
+	quit, done := s.quit, s.done
+	s.quit, s.done = nil, nil
+	s.mu.Unlock()
+	if quit != nil {
+		close(quit)
+		<-done
+	}
+}
+
+func (s *streamer) loop(quit, done chan struct{}) {
+	defer close(done)
+	enc := &remote.Encoder{}
+	var scaled *image.RGBA
+	var lastW, lastH int
+	lastErr := ""
+	for {
+		s.mu.Lock()
+		p := s.params
+		s.mu.Unlock()
+		started := time.Now()
+
+		img, err := s.d.Capture()
+		if err != nil {
+			if err.Error() != lastErr {
+				lastErr = err.Error()
+				s.w.JSON(helperipc.TScreenInfo, protocol.ScreenInfo{Error: lastErr})
+			}
+			if wait(quit, time.Second) {
+				return
+			}
+			continue
+		}
+		if lastErr != "" {
+			lastErr = ""
+			lastW = 0 // force a fresh screen.info after recovering
+		}
+		frame := remote.Scale(img, p.Width, scaled)
+		if frame != img {
+			scaled = frame
+		}
+		b := frame.Bounds()
+		if b.Dx() != lastW || b.Dy() != lastH {
+			lastW, lastH = b.Dx(), b.Dy()
+			s.w.JSON(helperipc.TScreenInfo, protocol.ScreenInfo{Width: lastW, Height: lastH})
+			s.keyframe.Store(true)
+		}
+		enc.Quality = p.Quality
+		tiles, err := enc.Encode(frame, s.keyframe.Swap(false))
+		if err == nil {
+			for _, t := range tiles {
+				if s.w.Binary(t) != nil {
+					return // service gone
+				}
+			}
+		}
+		if wait(quit, time.Second/time.Duration(p.FPS)-time.Since(started)) {
+			return
+		}
+	}
+}
+
+// wait sleeps for d (or not at all if d <= 0); it reports whether quit closed.
+func wait(quit chan struct{}, d time.Duration) bool {
+	if d <= 0 {
+		select {
+		case <-quit:
+			return true
+		default:
+			return false
+		}
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-quit:
+		return true
+	case <-t.C:
+		return false
+	}
+}

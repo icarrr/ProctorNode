@@ -1,0 +1,187 @@
+// Mirrors the JSON shapes in internal/device, internal/audit, internal/auth.
+
+export type Status = 'online' | 'warning' | 'offline'
+
+export interface Capabilities {
+  monitoring: boolean
+  processes: boolean
+  lock: boolean
+  power: boolean
+  file_transfer: boolean
+  screen: boolean
+  input: boolean
+  clipboard: boolean
+}
+
+export interface Telemetry {
+  cpu: number
+  mem: number
+  disk: number
+  uptime: number
+  user?: string
+  locked: boolean
+  lock_note?: string
+  time?: number
+  helper?: boolean
+  disk_free_gb?: number
+  violations?: string[]
+}
+
+export interface Device {
+  id: string
+  name: string
+  hostname: string
+  os: string
+  os_version: string
+  arch: string
+  agent_type: string
+  agent_version: string
+  ip: string
+  capabilities: Capabilities
+  approved: boolean
+  room_id: number | null
+  last_seen: number | null
+  created_at: number
+  lock_desired: boolean
+  lock_message: string
+  online: boolean
+  clock_skew_ms: number | null
+  status: Status
+  telemetry: Telemetry | null
+}
+
+export interface Room {
+  id: number
+  name: string
+  device_count: number
+  created_at: number
+}
+
+export interface AuditEntry {
+  id: number
+  created_at: number
+  actor: string
+  action: string
+  target: string
+  detail: string
+  result: string
+}
+
+export interface EnrollmentToken {
+  id: number
+  label: string
+  expires_at: number | null
+  revoked: boolean
+  uses: number
+  created_at: number
+}
+
+export interface User {
+  id: number
+  username: string
+}
+
+export interface ServerInfo {
+  version: string
+  fingerprint: string
+  urls: string[]
+}
+
+export interface ProcessInfo {
+  pid: number
+  name: string
+  user: string
+  cpu: number
+  rss: number
+}
+
+export type ActionStatus = 'ok' | 'queued' | 'offline' | 'unsupported' | 'not_approved' | 'not_found' | 'error'
+
+export interface ActionResult {
+  device_id: string
+  name: string
+  status: ActionStatus
+  error?: string
+}
+
+export interface FileItem {
+  id: number
+  name: string
+  size: number
+  sha256: string
+  uploaded_by: string
+  created_at: number
+}
+
+export type TransferStatus = 'queued' | 'sent' | 'downloading' | 'done' | 'failed'
+
+export interface TransferTarget {
+  device_id: string
+  device_name: string
+  status: TransferStatus
+  bytes: number
+  error: string
+  updated_at: number
+}
+
+export interface Transfer {
+  id: number
+  file: FileItem
+  dest_dir: string
+  created_by: string
+  created_at: number
+  targets: TransferTarget[]
+}
+
+export type ExamStatus = 'preparing' | 'ready' | 'running' | 'finishing' | 'completed'
+
+export interface ExamSettings {
+  mode: 'blocklist' | 'allowlist'
+  apps: string[]
+  urls: string[]
+  lock_until_running: boolean
+  lock_on_finish: boolean
+  file_ids: number[]
+}
+
+export interface Exam {
+  id: number
+  name: string
+  room_id: number | null
+  status: ExamStatus
+  settings: ExamSettings
+  transfer_ids: number[]
+  created_by: string
+  created_at: number
+  started_at: number | null
+  ended_at: number | null
+}
+
+export interface Alert {
+  id: number
+  exam_id: number
+  device_id: string
+  device_name: string
+  kind: string
+  name: string
+  detail: string
+  created_at: number
+  acknowledged_by: string
+  acknowledged_at: number | null
+}
+
+export interface Readiness {
+  device_id: string
+  name: string
+  online: boolean
+  user: string
+  helper: boolean
+  clock_skew_ms: number | null
+  clock_ok: boolean
+  policy_ok: boolean
+  files_done: number
+  files_total: number
+  locked: boolean
+  violations: number
+  ready: boolean
+}

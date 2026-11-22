@@ -1,0 +1,55 @@
+package console
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestInitialPasswordFileLifecycle(t *testing.T) {
+	ctx := context.Background()
+	app, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+
+	pw, err := app.EnsureAdmin(ctx)
+	if err != nil || pw == "" {
+		t.Fatalf("EnsureAdmin: %q %v", pw, err)
+	}
+	fi, err := os.Stat(app.InitialPasswordFile())
+	if err != nil {
+		t.Fatal("password file not written:", err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("password file mode %v, want 0600", fi.Mode().Perm())
+	}
+	b, _ := os.ReadFile(app.InitialPasswordFile())
+	if !strings.Contains(string(b), "username: admin") || !strings.Contains(string(b), "password: "+pw) {
+		t.Fatalf("file content: %q", b)
+	}
+	if !app.Auth.CheckPassword(ctx, "admin", pw) {
+		t.Fatal("saved password does not work")
+	}
+
+	// Still valid: start-up cleanup keeps it; a second EnsureAdmin creates nothing.
+	app.CleanupInitialPassword(ctx)
+	if _, err := os.Stat(app.InitialPasswordFile()); err != nil {
+		t.Fatal("valid password file was removed")
+	}
+	if again, _ := app.EnsureAdmin(ctx); again != "" {
+		t.Fatal("EnsureAdmin created a second admin")
+	}
+
+	// Changed by any means: cleanup removes it.
+	if err := app.Auth.SetPassword(ctx, "admin", "a-new-password"); err != nil {
+		t.Fatal(err)
+	}
+	app.CleanupInitialPassword(ctx)
+	if _, err := os.Stat(app.InitialPasswordFile()); !os.IsNotExist(err) {
+		t.Fatal("stale password file not removed")
+	}
+}

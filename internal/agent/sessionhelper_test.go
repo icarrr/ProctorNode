@@ -1,0 +1,184 @@
+package agent
+
+import (
+	"image"
+	"image/color"
+	"io"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/icarrr/proctornode/internal/helperipc"
+	"github.com/icarrr/proctornode/internal/protocol"
+)
+
+// fakeDesktop produces a frame whose top-left block changes on demand and
+// records injected input and banner text.
+type fakeDesktop struct {
+	mu      sync.Mutex
+	shade   uint8
+	fail    string
+	inputs  []protocol.InputEvent
+	banner  string
+	locked  bool
+	closeCh chan struct{}
+}
+
+func (d *fakeDesktop) Caps() helperipc.Caps {
+	return helperipc.Caps{Lock: true, Screen: true, Input: true}
+}
+func (d *fakeDesktop) Lock(string) error { d.mu.Lock(); d.locked = true; d.mu.Unlock(); return nil }
+func (d *fakeDesktop) Unlock() error     { d.mu.Lock(); d.locked = false; d.mu.Unlock(); return nil }
+func (d *fakeDesktop) Close() error      { return nil }
+func (d *fakeDesktop) Capture() (*image.RGBA, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.fail != "" {
+		return nil, errString(d.fail)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 1920, 1080))
+	// A 32×32 block: a single pixel can disappear when scaled down.
+	for y := 0; y < 32; y++ {
+		for x := 0; x < 32; x++ {
+			img.SetRGBA(x, y, color.RGBA{d.shade, 0, 0, 255})
+		}
+	}
+	return img, nil
+}
+func (d *fakeDesktop) Inject(ev protocol.InputEvent) error {
+	d.mu.Lock()
+	d.inputs = append(d.inputs, ev)
+	d.mu.Unlock()
+	return nil
+}
+func (d *fakeDesktop) Banner(t string) error { d.mu.Lock(); d.banner = t; d.mu.Unlock(); return nil }
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
+
+// helperUnderTest runs RunSessionHelper over in-memory pipes.
+type helperUnderTest struct {
+	toHelper *helperipc.Writer
+	frames   chan helperipc.Frame
+	in       *io.PipeWriter
+}
+
+func startHelper(t *testing.T, d *fakeDesktop) *helperUnderTest {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	h := &helperUnderTest{toHelper: helperipc.NewWriter(inW), frames: make(chan helperipc.Frame, 1024), in: inW}
+	done := make(chan struct{})
+	go func() { RunSessionHelper(inR, outW, d, "student"); outW.Close(); close(done) }()
+	go func() {
+		r := helperipc.NewReader(outR)
+		for {
+			f, err := r.Next()
+			if err != nil {
+				close(h.frames)
+				return
+			}
+			h.frames <- f
+		}
+	}()
+	t.Cleanup(func() { inW.Close(); <-done })
+	return h
+}
+
+// expect returns the next frame matching match.
+func (h *helperUnderTest) expect(t *testing.T, what string, match func(helperipc.Frame) bool) helperipc.Frame {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case f, ok := <-h.frames:
+			if !ok {
+				t.Fatalf("helper exited while waiting for %s", what)
+			}
+			if match(f) {
+				return f
+			}
+		case <-timeout:
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+func isType(typ string) func(helperipc.Frame) bool {
+	return func(f helperipc.Frame) bool { return f.Type == typ }
+}
+
+func isTile(f helperipc.Frame) bool { return f.Kind == helperipc.KindBinary }
+
+func TestHelperStreamsScaledTilesAndHandlesRemote(t *testing.T) {
+	d := &fakeDesktop{}
+	h := startHelper(t, d)
+	hello := h.expect(t, "hello", isType(helperipc.THello))
+	var hi helperipc.Hello
+	hello.Decode(&hi)
+	if !hi.Caps.Screen || hi.User != "student" {
+		t.Fatalf("hello: %+v", hi)
+	}
+
+	h.toHelper.JSON(helperipc.TScreenStart, protocol.ScreenParams{Width: 640, FPS: 20, Quality: 50})
+	info := h.expect(t, "screen.info", isType(helperipc.TScreenInfo))
+	var si protocol.ScreenInfo
+	info.Decode(&si)
+	if si.Width != 640 || si.Height != 360 {
+		t.Fatalf("scaled size: %+v", si)
+	}
+	// First frame is a keyframe: (640/64) * ceil(360/64) = 10*6 tiles.
+	for i := 0; i < 60; i++ {
+		f := h.expect(t, "keyframe tile", isTile)
+		hdr, _, err := protocol.ParseFrame(f.Bin)
+		if err != nil || hdr.Kind != protocol.FrameScreenTile {
+			t.Fatalf("tile %d: %+v %v", i, hdr, err)
+		}
+	}
+	// Change one pixel: only that tile is sent.
+	d.mu.Lock()
+	d.shade = 200
+	d.mu.Unlock()
+	f := h.expect(t, "diff tile", isTile)
+	hdr, _, _ := protocol.ParseFrame(f.Bin)
+	if hdr.X != 0 || hdr.Y != 0 {
+		t.Fatalf("diff tile at %d,%d", hdr.X, hdr.Y)
+	}
+
+	// Capture failure is reported once as screen.info with an error.
+	d.mu.Lock()
+	d.fail = "screen not available (secure desktop)"
+	d.mu.Unlock()
+	errInfo := h.expect(t, "error info", func(f helperipc.Frame) bool {
+		var si protocol.ScreenInfo
+		return f.Type == helperipc.TScreenInfo && f.Decode(&si) == nil && si.Error != ""
+	})
+	_ = errInfo
+	d.mu.Lock()
+	d.fail = ""
+	d.mu.Unlock()
+	h.toHelper.JSON(helperipc.TScreenStop, nil)
+
+	// Remote session: banner and input.
+	h.toHelper.JSON(helperipc.TRemoteBegin, protocol.RemoteParams{Operator: "admin"})
+	h.toHelper.JSON(helperipc.TInput, protocol.InputEvent{Kind: protocol.InputKey, Code: "KeyA", Down: true})
+	h.toHelper.JSON(helperipc.TLock, helperipc.LockRequest{Locked: true}) // sync point: reply means earlier messages ran
+	h.expect(t, "lock state", isType(helperipc.TLockState))
+	d.mu.Lock()
+	banner, inputs := d.banner, len(d.inputs)
+	d.mu.Unlock()
+	if banner != "Remote assistance active · Operator: admin" || inputs != 1 {
+		t.Fatalf("banner=%q inputs=%d", banner, inputs)
+	}
+
+	// Closing stdin cleans up: banner hidden, unlocked.
+	h.in.Close()
+	for range h.frames {
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.banner != "" || d.locked {
+		t.Fatalf("not cleaned up: banner=%q locked=%v", d.banner, d.locked)
+	}
+}

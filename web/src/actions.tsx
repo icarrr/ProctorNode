@@ -1,0 +1,190 @@
+import { useState } from 'preact/hooks'
+import { api } from './api'
+import type { ActionResult, ActionStatus, Capabilities, Device } from './types'
+import { Modal } from './components/ui'
+
+/**
+ * Operator actions. `capability` and the eligibility rules mirror
+ * checkDevice in internal/server/actions.go, so the UI greys out exactly what
+ * the console would reject.
+ */
+export interface ActionDef {
+  key: string
+  label: string
+  capability: keyof Capabilities
+  destructive: boolean
+  confirm: (n: number) => string
+  /** Offline devices are accepted and get the change when they reconnect. */
+  allowOffline?: boolean
+  /** Ask for an optional message shown on the client. */
+  withMessage?: boolean
+}
+
+export const ACTIONS: ActionDef[] = [
+  {
+    key: 'lock',
+    label: 'Lock',
+    capability: 'lock',
+    destructive: false,
+    allowOffline: true,
+    withMessage: true,
+    confirm: (n) =>
+      `Lock ${n} computer${n === 1 ? '' : 's'}? The screen is covered and the keyboard is blocked until you unlock. Offline computers lock when they reconnect.`,
+  },
+  {
+    key: 'unlock',
+    label: 'Unlock',
+    capability: 'lock',
+    destructive: false,
+    allowOffline: true,
+    confirm: (n) => `Unlock ${n} computer${n === 1 ? '' : 's'}?`,
+  },
+  {
+    key: 'restart',
+    label: 'Restart',
+    capability: 'power',
+    destructive: true,
+    confirm: (n) => `Restart ${n} computer${n === 1 ? '' : 's'}? Open applications are closed and unsaved work is lost.`,
+  },
+  {
+    key: 'shutdown',
+    label: 'Shut down',
+    capability: 'power',
+    destructive: true,
+    confirm: (n) =>
+      `Shut down ${n} computer${n === 1 ? '' : 's'}? Unsaved work is lost, and someone must switch them on again by hand.`,
+  },
+]
+
+/** Why a device cannot run the action, or null if it can. */
+export function ineligibleReason(d: Device, a: ActionDef): string | null {
+  if (!d.approved) return 'not approved'
+  if (!d.online) return a.allowOffline ? null : 'offline'
+  if (!d.capabilities[a.capability]) return 'not supported by this device'
+  return null
+}
+
+const statusLabel: Record<ActionStatus, string> = {
+  ok: 'Done',
+  queued: 'Queued',
+  offline: 'Offline',
+  unsupported: 'Not supported',
+  not_approved: 'Not approved',
+  not_found: 'Removed',
+  error: 'Failed',
+}
+
+/**
+ * Confirm → run → results, for one action on a set of devices. Ineligible
+ * devices are listed up front and not sent.
+ */
+export function ActionDialog(props: { action: ActionDef; devices: Device[]; onClose: () => void }) {
+  const { action, devices } = props
+  const eligible = devices.filter((d) => ineligibleReason(d, action) === null)
+  const skipped = devices.filter((d) => ineligibleReason(d, action) !== null)
+  const [phase, setPhase] = useState<'confirm' | 'running' | 'done'>('confirm')
+  const [results, setResults] = useState<ActionResult[]>([])
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  const run = async () => {
+    setPhase('running')
+    try {
+      setResults(await api.runAction(action.key, eligible.map((d) => d.id), message.trim() || undefined))
+      setPhase('done')
+    } catch (e) {
+      setError((e as Error).message)
+      setPhase('confirm')
+    }
+  }
+
+  const failed = results.filter((r) => r.status !== 'ok' && r.status !== 'queued')
+  const queued = results.filter((r) => r.status === 'queued')
+
+  return (
+    <Modal title={phase === 'done' ? `${action.label}: results` : action.label} onClose={props.onClose}>
+      {phase !== 'done' ? (
+        <>
+          {eligible.length > 0 ? (
+            <p>{action.confirm(eligible.length)}</p>
+          ) : (
+            <p>None of the selected devices can do this right now.</p>
+          )}
+          {eligible.length > 0 && eligible.length <= 8 && (
+            <p class="muted">{eligible.map((d) => d.name).join(', ')}</p>
+          )}
+          {skipped.length > 0 && (
+            <div class="skipped">
+              <p class="hint">Skipped ({skipped.length}):</p>
+              <ul class="result-list">
+                {skipped.slice(0, 10).map((d) => (
+                  <li>
+                    {d.name} <span class="muted">— {ineligibleReason(d, action)}</span>
+                  </li>
+                ))}
+                {skipped.length > 10 && <li class="muted">…and {skipped.length - 10} more</li>}
+              </ul>
+            </div>
+          )}
+          {action.withMessage && eligible.length > 0 && (
+            <label class="form-inline">
+              Message on screen <span class="muted">(optional)</span>
+              <input
+                maxLength={200}
+                placeholder="Please wait..."
+                value={message}
+                onInput={(e) => setMessage(e.currentTarget.value)}
+              />
+            </label>
+          )}
+          {error && <p class="error">{error}</p>}
+          <div class="actions">
+            <button class="btn" onClick={props.onClose} disabled={phase === 'running'}>
+              Cancel
+            </button>
+            {eligible.length > 0 && (
+              <button
+                class={action.destructive ? 'btn btn-danger' : 'btn btn-primary'}
+                onClick={run}
+                disabled={phase === 'running'}
+              >
+                {phase === 'running' ? 'Sending…' : `${action.label} ${eligible.length}`}
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <p>
+            <strong>{results.length - failed.length - queued.length}</strong> of {results.length} done
+            {queued.length > 0 && <>, <strong>{queued.length}</strong> queued</>}.
+          </p>
+          {queued.length > 0 && (
+            <ul class="result-list">
+              {queued.map((r) => (
+                <li>
+                  {r.name}: <span class="muted">{r.error || 'applies when the device reconnects'}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {failed.length > 0 && (
+            <ul class="result-list">
+              {failed.map((r) => (
+                <li>
+                  {r.name}: <span class="error-inline">{statusLabel[r.status]}</span>
+                  {r.error && <span class="muted"> — {r.error}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div class="actions">
+            <button class="btn btn-primary" onClick={props.onClose}>
+              Close
+            </button>
+          </div>
+        </>
+      )}
+    </Modal>
+  )
+}

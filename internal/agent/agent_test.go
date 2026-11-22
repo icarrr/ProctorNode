@@ -1,0 +1,314 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/icarrr/proctornode/internal/audit"
+	"github.com/icarrr/proctornode/internal/auth"
+	"github.com/icarrr/proctornode/internal/database"
+	"github.com/icarrr/proctornode/internal/device"
+	"github.com/icarrr/proctornode/internal/exam"
+	"github.com/icarrr/proctornode/internal/filetransfer"
+	"github.com/icarrr/proctornode/internal/protocol"
+	"github.com/icarrr/proctornode/internal/server"
+	"github.com/icarrr/proctornode/internal/tlspin"
+)
+
+type console struct {
+	ts       *httptest.Server
+	files    *filetransfer.Store
+	auth     *auth.Service
+	devices  *device.Store
+	registry *device.Registry
+}
+
+func newConsole(t *testing.T) *console {
+	t.Helper()
+	db, err := database.Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	c := &console{auth: auth.New(db), devices: device.NewStore(db), registry: device.NewRegistry(),
+		files: filetransfer.New(db, filepath.Join(t.TempDir(), "files"))}
+	srv := server.New(server.Server{
+		Auth: c.auth, Audit: audit.New(db), Devices: c.devices, Registry: c.registry,
+		Files: c.files,
+		Exams: exam.New(db),
+		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	c.ts = httptest.NewTLSServer(srv.Handler())
+	t.Cleanup(c.ts.Close)
+	return c
+}
+
+// operator logs in through the real API and returns a client with the session.
+func (c *console) operator(t *testing.T) *http.Client {
+	t.Helper()
+	if _, err := c.auth.CreateUser(context.Background(), "admin", "correct-horse"); err != nil {
+		t.Fatal(err)
+	}
+	jar, _ := cookiejar.New(nil)
+	hc := c.ts.Client()
+	hc.Jar = jar
+	resp, err := hc.Post(c.ts.URL+"/api/login", "application/json",
+		strings.NewReader(`{"username":"admin","password":"correct-horse"}`))
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("login: %v %v", err, resp)
+	}
+	resp.Body.Close()
+	return hc
+}
+
+// operatorDelete removes a device through the real operator API, which also
+// closes the agent's socket.
+func (c *console) operatorDelete(t *testing.T, id string) {
+	t.Helper()
+	hc := c.operator(t)
+	req, _ := http.NewRequest("DELETE", c.ts.URL+"/api/devices/"+id, nil)
+	resp, err := hc.Do(req)
+	if err != nil || resp.StatusCode != 204 {
+		t.Fatalf("delete: %v %v", err, resp)
+	}
+	resp.Body.Close()
+}
+
+func runAgent(t *testing.T, st State, configure ...func(*Agent)) (*Store, context.CancelFunc) {
+	t.Helper()
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &Agent{Store: store, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	for _, f := range configure {
+		f(a)
+	}
+	done := make(chan struct{})
+	go func() { a.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return store, cancel
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func TestAgentEnrollsWithPinnedCertAndReportsTelemetry(t *testing.T) {
+	c := newConsole(t)
+	token, _, err := c.auth.CreateEnrollmentToken(context.Background(), "test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := tlspin.Fingerprint(c.ts.Certificate().Raw)
+
+	store, _ := runAgent(t, State{ServerURL: c.ts.URL, EnrollmentToken: token, Fingerprint: fp})
+
+	var id string
+	waitFor(t, "enrollment", func() bool {
+		st, _ := store.Load()
+		id = st.DeviceID
+		return id != ""
+	})
+	waitFor(t, "device online with telemetry", func() bool {
+		d := device.Device{ID: id}
+		c.registry.Annotate(&d)
+		return d.Online && d.Telemetry != nil
+	})
+	d, err := c.devices.Get(context.Background(), id)
+	if err != nil || d.Approved || !d.Capabilities.Monitoring || d.OS == "" {
+		t.Fatalf("stored device: %+v err=%v", d, err)
+	}
+
+	// Removing the device makes the agent re-enroll (token still valid) as a
+	// new pending registration with fresh credentials.
+	st, _ := store.Load()
+	oldToken := st.DeviceToken
+	c.operatorDelete(t, id)
+	waitFor(t, "re-enrollment", func() bool {
+		st, _ := store.Load()
+		return st.DeviceToken != "" && st.DeviceToken != oldToken
+	})
+}
+
+func TestAgentRefusesWrongFingerprint(t *testing.T) {
+	c := newConsole(t)
+	token, _, _ := c.auth.CreateEnrollmentToken(context.Background(), "test", 0)
+
+	store, _ := runAgent(t, State{ServerURL: c.ts.URL, EnrollmentToken: token, Fingerprint: tlspin.Fingerprint([]byte("not it"))})
+	time.Sleep(1500 * time.Millisecond)
+	st, _ := store.Load()
+	if st.DeviceID != "" {
+		t.Fatal("agent enrolled with a console whose certificate did not match the pin")
+	}
+	list, _ := c.devices.List(context.Background())
+	if len(list) != 0 {
+		t.Fatalf("console has %d devices", len(list))
+	}
+}
+
+func TestAgentTrustOnFirstUseStoresFingerprint(t *testing.T) {
+	c := newConsole(t)
+	token, _, _ := c.auth.CreateEnrollmentToken(context.Background(), "test", 0)
+
+	store, _ := runAgent(t, State{ServerURL: c.ts.URL, EnrollmentToken: token})
+	want := tlspin.Fingerprint(c.ts.Certificate().Raw)
+	waitFor(t, "pinned fingerprint", func() bool {
+		st, _ := store.Load()
+		return tlspin.Equal(st.Fingerprint, want) && st.DeviceID != ""
+	})
+}
+
+func TestBackoffBounds(t *testing.T) {
+	b := newBackoff(time.Second, 8*time.Second)
+	for i := 0; i < 10; i++ {
+		if d := b.next(); d < 0 || d > 8*time.Second {
+			t.Fatalf("backoff %v out of range", d)
+		}
+	}
+	b.reset()
+	if d := b.next(); d > time.Second {
+		t.Fatalf("after reset: %v", d)
+	}
+}
+
+func TestWSURL(t *testing.T) {
+	cases := map[string]string{
+		"https://10.0.0.1:8443":  "wss://10.0.0.1:8443/api/agent/ws",
+		"http://localhost:8080/": "ws://localhost:8080/api/agent/ws",
+	}
+	for in, want := range cases {
+		got, err := wsURL(in)
+		if err != nil || got != want {
+			t.Errorf("wsURL(%q) = %q, %v", in, got, err)
+		}
+	}
+	if _, err := wsURL("ftp://x"); err == nil {
+		t.Error("expected error for ftp scheme")
+	}
+}
+
+type fakePower struct {
+	mu        sync.Mutex
+	restarts  int
+	shutdowns int
+}
+
+func (p *fakePower) Restart() error  { p.mu.Lock(); p.restarts++; p.mu.Unlock(); return nil }
+func (p *fakePower) Shutdown() error { p.mu.Lock(); p.shutdowns++; p.mu.Unlock(); return nil }
+func (p *fakePower) counts() (int, int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.restarts, p.shutdowns
+}
+
+func TestAgentExecutesOperatorCommands(t *testing.T) {
+	c := newConsole(t)
+	ctx := context.Background()
+	token, _, _ := c.auth.CreateEnrollmentToken(ctx, "test", 0)
+	power := &fakePower{}
+
+	store, _ := runAgent(t, State{ServerURL: c.ts.URL, EnrollmentToken: token}, func(a *Agent) {
+		a.Power = power
+		a.PowerDelay = 10 * time.Millisecond
+		a.Capabilities = func() protocol.Capabilities {
+			return protocol.Capabilities{Monitoring: true, Processes: true, Power: true}
+		}
+	})
+	var id string
+	waitFor(t, "online", func() bool {
+		st, _ := store.Load()
+		id = st.DeviceID
+		return id != "" && c.registry.IsOnline(id)
+	})
+	if _, err := c.devices.Update(ctx, id, "PC-001", nil, true); err != nil {
+		t.Fatal(err)
+	}
+	hc := c.operator(t)
+
+	// Restart via the bulk endpoint: acked, then executed after PowerDelay.
+	resp, err := hc.Post(c.ts.URL+"/api/actions", "application/json",
+		strings.NewReader(`{"action":"restart","device_ids":["`+id+`"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var results []struct{ Status, Error string }
+	json.NewDecoder(resp.Body).Decode(&results)
+	resp.Body.Close()
+	if len(results) != 1 || results[0].Status != "ok" {
+		t.Fatalf("restart results: %+v", results)
+	}
+	waitFor(t, "fake restart", func() bool { r, _ := power.counts(); return r == 1 })
+
+	// Process list comes from the real machine and includes this test process.
+	resp, err = hc.Get(c.ts.URL + "/api/devices/" + id + "/processes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var procs []protocol.ProcessInfo
+	json.NewDecoder(resp.Body).Decode(&procs)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || len(procs) == 0 {
+		t.Fatalf("processes: status %d, %d entries", resp.StatusCode, len(procs))
+	}
+	self := false
+	for _, p := range procs {
+		if p.PID == int32(os.Getpid()) {
+			self = true
+		}
+	}
+	if !self {
+		t.Error("own process missing from the list")
+	}
+}
+
+func TestDispatchRejectsUnsupported(t *testing.T) {
+	a := &Agent{
+		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Capabilities: func() protocol.Capabilities { return protocol.Capabilities{} },
+		Power:        &fakePower{},
+	}
+	for _, action := range []string{protocol.ActionRestart, protocol.ActionShutdown, protocol.ActionProcesses, "bogus"} {
+		res := a.dispatch(context.Background(), protocol.Command{Action: action})
+		if res.OK || res.Code != protocol.CodeUnsupported {
+			t.Errorf("%s: %+v", action, res)
+		}
+	}
+	if r, s := a.Power.(*fakePower).counts(); r+s != 0 {
+		t.Fatal("power called despite missing capability")
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func decodeJSON(t *testing.T, resp *http.Response, v any) {
+	t.Helper()
+	defer resp.Body.Close()
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		t.Fatal(err)
+	}
+}

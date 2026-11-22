@@ -1,0 +1,411 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/icarrr/proctornode/internal/audit"
+	"github.com/icarrr/proctornode/internal/auth"
+	"github.com/icarrr/proctornode/internal/device"
+)
+
+// Session ---------------------------------------------------------------------
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	ip := clientIP(r)
+	if ok, wait := s.throttle.Allowed(ip); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeError(w, http.StatusTooManyRequests, fmt.Sprintf("too many failed logins; try again in %d minutes", int(wait.Minutes())+1))
+		return
+	}
+	token, u, err := s.Auth.Login(r.Context(), req.Username, req.Password)
+	if errors.Is(err, auth.ErrInvalidCredentials) {
+		s.Audit.Record(r.Context(), req.Username, audit.ActionLoginFailed, req.Username, "ip="+ip, audit.ResultFailure)
+		if s.throttle.Fail(ip) {
+			s.Audit.Record(r.Context(), audit.ActorSystem, audit.ActionLoginThrottled, ip, "5 failed logins; locked for 5 minutes", audit.ResultFailure)
+		}
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   r.TLS != nil,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   int(auth.SessionTTL.Seconds()),
+	})
+	s.throttle.Success(ip)
+	s.Audit.Record(r.Context(), u.Username, audit.ActionLogin, u.Username, "ip="+ip, "")
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		if u, err := s.Auth.SessionUser(r.Context(), c.Value); err == nil {
+			s.Audit.Record(r.Context(), u.Username, audit.ActionLogout, u.Username, "", "")
+		}
+		s.Auth.Logout(r.Context(), c.Value)
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, userFrom(r.Context()))
+}
+
+func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.Info)
+}
+
+// Devices ---------------------------------------------------------------------
+
+func (s *Server) annotated(d device.Device) device.Device {
+	s.Registry.Annotate(&d)
+	return d
+}
+
+func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Devices.List(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	for i := range list {
+		s.Registry.Annotate(&list[i])
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
+	d, err := s.Devices.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.annotated(d))
+}
+
+type deviceUpdate struct {
+	Name   string `json:"name"`
+	RoomID *int64 `json:"room_id"`
+}
+
+func (s *Server) updateDevice(w http.ResponseWriter, r *http.Request, approve bool) {
+	id := r.PathValue("id")
+	var req deviceUpdate
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	user := userFrom(r.Context()).Username
+	action := audit.ActionUpdateDevice
+	if approve {
+		action = audit.ActionApproveDevice
+	}
+
+	d, err := s.Devices.Update(r.Context(), id, req.Name, req.RoomID, approve)
+	if err != nil {
+		s.Audit.Record(r.Context(), user, action, id, err.Error(), audit.ResultFailure)
+		s.storeError(w, err)
+		return
+	}
+	detail := "room=none"
+	if d.RoomID != nil {
+		if room, err := s.Devices.GetRoom(r.Context(), *d.RoomID); err == nil {
+			detail = "room=" + room.Name
+		}
+	}
+	s.Audit.Record(r.Context(), user, action, d.Name, detail, "")
+	s.agents.sendWelcome(r.Context(), d) // agent shows its new name / approval state
+	s.pushDevice(d.ID)
+	writeJSON(w, http.StatusOK, s.annotated(d))
+}
+
+func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
+	s.updateDevice(w, r, false)
+}
+func (s *Server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
+	s.updateDevice(w, r, true)
+}
+
+func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	d, err := s.Devices.Get(r.Context(), id)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	if err := s.Devices.Delete(r.Context(), id); err != nil {
+		s.storeError(w, err)
+		return
+	}
+	s.agents.disconnect(id, "device removed")
+	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionRemoveDevice, d.Name, "", "")
+	s.browsers.broadcast("device.removed", map[string]string{"id": id})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// pushDevice sends the current state of one device to every browser.
+func (s *Server) pushDevice(id string) {
+	d, err := s.Devices.Get(contextBG(), id)
+	if errors.Is(err, device.ErrNotFound) {
+		s.browsers.broadcast("device.removed", map[string]string{"id": id})
+		return
+	}
+	if err != nil {
+		s.Log.Error("load device for push", "id", id, "err", err)
+		return
+	}
+	s.browsers.broadcast("device.update", s.annotated(d))
+}
+
+// Rooms -----------------------------------------------------------------------
+
+func pathInt(r *http.Request, name string) (int64, error) {
+	return strconv.ParseInt(r.PathValue(name), 10, 64)
+}
+
+func (s *Server) handleListRooms(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Devices.ListRooms(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	room, err := s.Devices.CreateRoom(r.Context(), req.Name)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionCreateRoom, room.Name, "", "")
+	s.browsers.broadcast("rooms.changed", nil)
+	writeJSON(w, http.StatusCreated, room)
+}
+
+func (s *Server) handleRenameRoom(w http.ResponseWriter, r *http.Request) {
+	id, err := pathInt(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid room id")
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	old, err := s.Devices.GetRoom(r.Context(), id)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	room, err := s.Devices.RenameRoom(r.Context(), id, req.Name)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionRenameRoom, room.Name, "from="+old.Name, "")
+	s.browsers.broadcast("rooms.changed", nil)
+	writeJSON(w, http.StatusOK, room)
+}
+
+func (s *Server) handleDeleteRoom(w http.ResponseWriter, r *http.Request) {
+	id, err := pathInt(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid room id")
+		return
+	}
+	room, err := s.Devices.GetRoom(r.Context(), id)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	if err := s.Devices.DeleteRoom(r.Context(), id); err != nil {
+		s.storeError(w, err)
+		return
+	}
+	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionDeleteRoom, room.Name,
+		fmt.Sprintf("%d devices unassigned", room.DeviceCount), "")
+	s.browsers.broadcast("rooms.changed", nil)
+	s.browsers.broadcast("devices.reload", nil) // room_id changed on several devices
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Audit -----------------------------------------------------------------------
+
+func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	f := audit.Filter{Actor: q.Get("actor"), Action: q.Get("action"), Query: q.Get("q")}
+	f.BeforeID, _ = strconv.ParseInt(q.Get("before"), 10, 64)
+	f.Limit, _ = strconv.Atoi(q.Get("limit"))
+	list, err := s.Audit.List(r.Context(), f)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+// Enrollment tokens -----------------------------------------------------------
+
+func (s *Server) handleListEnrollTokens(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Auth.ListEnrollmentTokens(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateEnrollToken(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Label    string `json:"label"`
+		TTLHours int    `json:"ttl_hours"` // 0 = never expires
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.TTLHours < 0 {
+		writeError(w, http.StatusBadRequest, "ttl_hours must be >= 0")
+		return
+	}
+	token, rec, err := s.Auth.CreateEnrollmentToken(r.Context(), req.Label, time.Duration(req.TTLHours)*time.Hour)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionCreateEnrollToken, rec.Label,
+		fmt.Sprintf("id=%d ttl_hours=%d", rec.ID, req.TTLHours), "")
+	writeJSON(w, http.StatusCreated, map[string]any{"token": token, "record": rec})
+}
+
+func (s *Server) handleRevokeEnrollToken(w http.ResponseWriter, r *http.Request) {
+	id, err := pathInt(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid token id")
+		return
+	}
+	if err := s.Auth.RevokeEnrollmentToken(r.Context(), id); err != nil {
+		writeError(w, http.StatusNotFound, "token not found")
+		return
+	}
+	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionRevokeEnrollToken, fmt.Sprintf("id=%d", id), "", "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Operators ---------------------------------------------------------------------
+
+func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Auth.ListUsers(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	u, err := s.Auth.CreateUser(r.Context(), req.Username, req.Password)
+	if errors.Is(err, auth.ErrUserExists) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionCreateUser, u.Username, "", "")
+	writeJSON(w, http.StatusCreated, u)
+}
+
+func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	id, err := pathInt(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	me := userFrom(r.Context())
+	if id == me.ID {
+		writeError(w, http.StatusConflict, "you cannot delete your own account")
+		return
+	}
+	u, err := s.Auth.DeleteUser(r.Context(), id)
+	switch {
+	case errors.Is(err, auth.ErrLastUser):
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	case errors.Is(err, auth.ErrUserNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	case err != nil:
+		s.storeError(w, err)
+		return
+	}
+	s.Audit.Record(r.Context(), me.Username, audit.ActionDeleteUser, u.Username, "", "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleChangePassword lets an operator change their own password; it needs
+// the current one, and other sessions of that operator are ended.
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Current string `json:"current"`
+		New     string `json:"new"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	me := userFrom(r.Context())
+	if !s.Auth.CheckPassword(r.Context(), me.Username, req.Current) {
+		s.Audit.Record(r.Context(), me.Username, audit.ActionChangePassword, me.Username, "wrong current password", audit.ResultFailure)
+		writeError(w, http.StatusForbidden, "current password is wrong")
+		return
+	}
+	if err := s.Auth.SetPassword(r.Context(), me.Username, req.New); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Audit.Record(r.Context(), me.Username, audit.ActionChangePassword, me.Username, "", "")
+	if s.OnPasswordChanged != nil {
+		s.OnPasswordChanged(me.Username)
+	}
+	// SetPassword ended every session, including this one: issue a fresh one.
+	token, _, err := s.Auth.Login(r.Context(), me.Username, req.New)
+	if err == nil {
+		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", HttpOnly: true,
+			Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: int(auth.SessionTTL.Seconds())})
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

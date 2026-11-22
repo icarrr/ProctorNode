@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "ProctorNode Agent",
+  "short_name": "ProctorNode",
+  "version": "0.1.0",
+  "description": "ProctorNode client agent for managed Chromebooks: monitoring, open tabs, lock and file delivery.",
+  "minimum_chrome_version": "116",
+  "background": { "service_worker": "src/background.js", "type": "module" },
+  "storage": { "managed_schema": "managed_schema.json" },
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabs",
+    "downloads",
+    "system.cpu",
+    "system.memory",
+    "enterprise.deviceAttributes"
+  ],
+  "host_permissions": ["https://*/*", "http://*/*"]
+}

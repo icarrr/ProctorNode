@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "properties": {
+    "server_url": {
+      "title": "Console URL",
+      "description": "ProctorNode console address, e.g. https://192.168.10.10:8443",
+      "type": "string"
+    },
+    "enrollment_token": {
+      "title": "Enrollment token",
+      "description": "Token created in the console under Settings → Enrollment tokens.",
+      "type": "string"
+    }
+  }
+}

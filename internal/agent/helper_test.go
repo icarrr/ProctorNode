@@ -1,0 +1,176 @@
+package agent
+
+import (
+	"context"
+	"image"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/icarrr/proctornode/internal/helperipc"
+	"github.com/icarrr/proctornode/internal/platform"
+	"github.com/icarrr/proctornode/internal/protocol"
+)
+
+// TestHelperProcess is not a real test: the supervisor tests re-execute the
+// test binary with PN_FAKE_HELPER=1 to get a real child process that speaks
+// the helper protocol, backed by a desktop that records calls to a file.
+func TestHelperProcess(t *testing.T) {
+	if os.Getenv("PN_FAKE_HELPER") != "1" {
+		t.Skip("helper process for supervisor tests")
+	}
+	d := &recordingDesktop{path: os.Getenv("PN_FAKE_STATE")}
+	RunSessionHelper(os.Stdin, os.Stdout, d, "student")
+	os.Exit(0)
+}
+
+type recordingDesktop struct{ path string }
+
+func (d *recordingDesktop) Caps() helperipc.Caps {
+	return helperipc.Caps{Lock: true, Screen: true, Input: true}
+}
+func (d *recordingDesktop) Lock(m string) error {
+	return os.WriteFile(d.path, []byte("locked:"+m), 0o644)
+}
+func (d *recordingDesktop) Unlock() error { return os.WriteFile(d.path, []byte("unlocked"), 0o644) }
+func (d *recordingDesktop) Close() error  { return nil }
+func (d *recordingDesktop) Capture() (*image.RGBA, error) {
+	return image.NewRGBA(image.Rect(0, 0, 320, 200)), nil
+}
+
+// Inject and Banner append to side files so the parent test can check them.
+func (d *recordingDesktop) Inject(ev protocol.InputEvent) error {
+	return appendLine(d.path+".input", ev.Kind+":"+ev.Code)
+}
+func (d *recordingDesktop) Banner(text string) error { return appendLine(d.path+".banner", text) }
+
+func appendLine(path, line string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.WriteString(line + "\n")
+	return err
+}
+
+type supervisorHarness struct {
+	a       *Agent
+	sup     *supervisor
+	state   string
+	starts  atomic.Int32
+	lastPID atomic.Int64
+	user    atomic.Value
+}
+
+func newSupervisorHarness(t *testing.T, initial State) *supervisorHarness {
+	t.Helper()
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Save(initial)
+	h := &supervisorHarness{state: filepath.Join(t.TempDir(), "overlay")}
+	h.user.Store("student")
+	h.a = &Agent{Store: store, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	h.sup = newSupervisor(h.a)
+	h.a.sup = h.sup
+	h.sup.poll = 100 * time.Millisecond
+	h.sup.findSession = func() (platform.Session, bool, error) {
+		return platform.Session{Kind: platform.SessionWindows, ID: "1", User: h.user.Load().(string)}, true, nil
+	}
+	h.sup.start = func(platform.Session) (platform.HelperProc, error) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
+		cmd.Env = append(os.Environ(), "PN_FAKE_HELPER=1", "PN_FAKE_STATE="+h.state)
+		p, err := platform.StartExec(cmd)
+		if err == nil {
+			h.starts.Add(1)
+			h.lastPID.Store(int64(p.Pid()))
+		}
+		return p, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.sup.run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return h
+}
+
+func (h *supervisorHarness) overlay() string {
+	b, _ := os.ReadFile(h.state)
+	return string(b)
+}
+
+func TestSupervisorReappliesLockAfterRestart(t *testing.T) {
+	h := newSupervisorHarness(t, State{Locked: true, LockMessage: "Exam in progress"})
+
+	// Desired state from agent.json is applied as soon as the helper starts.
+	waitFor(t, "initial lock", func() bool {
+		return h.overlay() == "locked:Exam in progress" && h.sup.Status().Locked
+	})
+	if st := h.sup.Status(); st.User != "student" || !st.Caps.Lock {
+		t.Fatalf("status: %+v", st)
+	}
+
+	// Student kills the helper: it comes back and locks again.
+	firstPID := h.lastPID.Load()
+	os.Remove(h.state)
+	proc, _ := os.FindProcess(int(firstPID))
+	proc.Kill()
+	waitFor(t, "respawn with lock", func() bool {
+		return h.lastPID.Load() != firstPID && h.overlay() == "locked:Exam in progress"
+	})
+
+	// Unlock from the console.
+	applied, note, err := h.sup.SetLock(false, "")
+	if err != nil || !applied || note != "" {
+		t.Fatalf("SetLock: %v %v %q", applied, err, note)
+	}
+	waitFor(t, "unlock", func() bool { return h.overlay() == "unlocked" && !h.sup.Status().Locked })
+	if st, _ := h.a.Store.Load(); st.Locked {
+		t.Fatal("desired state not persisted")
+	}
+}
+
+func TestSupervisorRestartsOnUserChange(t *testing.T) {
+	h := newSupervisorHarness(t, State{})
+	waitFor(t, "helper up", func() bool { return h.sup.Status().Caps.Lock })
+	before := h.starts.Load()
+
+	h.user.Store("other-student")
+	waitFor(t, "restart for new user", func() bool { return h.starts.Load() > before && h.sup.Status().Caps.Lock })
+}
+
+func TestSupervisorWithoutSessionQueuesLock(t *testing.T) {
+	store, _ := NewStore(t.TempDir())
+	a := &Agent{Store: store, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	sup := newSupervisor(a)
+	a.sup = sup
+	sup.findSession = func() (platform.Session, bool, error) { return platform.Session{}, false, nil }
+	sup.reconcile()
+
+	applied, note, err := sup.SetLock(true, "")
+	if err != nil || applied || !strings.Contains(note, "no user logged in") {
+		t.Fatalf("SetLock without session: %v %q %v", applied, note, err)
+	}
+	if st, _ := store.Load(); !st.Locked {
+		t.Fatal("desired lock not stored for later")
+	}
+	tel := a.telemetry()
+	if tel.Locked || !strings.Contains(tel.LockNote, "no user logged in") {
+		t.Fatalf("telemetry: %+v", tel)
+	}
+}
+
+func TestLockNoteForWayland(t *testing.T) {
+	note := lockNote(true, platform.Session{Kind: platform.SessionWayland})
+	if !strings.Contains(note, "Wayland") {
+		t.Fatalf("note: %q", note)
+	}
+}
