@@ -64,7 +64,7 @@ jobs:
           go-version-file: go.mod
       - run: sudo apt-get update && sudo apt-get install -y xvfb
       - name: Lock, capture, XTEST input, keymap, banner
-        run: xvfb-run -a -s "-screen 0 1280x800x24" go test -tags desktoptest -v ./internal/platform/
+        run: xvfb-run -a -s "-noreset -screen 0 1280x800x24" go test -tags desktoptest -v ./internal/platform/
 
   desktop-windows:
     name: Real Windows desktop tests

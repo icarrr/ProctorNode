@@ -2,7 +2,10 @@
 
 // Real-desktop tests: run on an Xorg session, or headless with
 //
-//	xvfb-run -s "-screen 0 1280x800x24" go test -tags desktoptest ./internal/platform/
+//	xvfb-run -s "-noreset -screen 0 1280x800x24" go test -tags desktoptest ./internal/platform/
+//
+// -noreset matters: each test opens and closes its own X connection, and Xvfb
+// otherwise resets when its last client leaves, so the next test gets EOF.
 package platform
 
 import (

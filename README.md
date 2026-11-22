@@ -323,7 +323,7 @@ session or an Xorg session, or headless on Linux with Xvfb:
 
 ```bash
 go test -tags desktoptest ./internal/platform/
-xvfb-run -s "-screen 0 1280x800x24" go test -tags desktoptest ./internal/platform/
+xvfb-run -s "-noreset -screen 0 1280x800x24" go test -tags desktoptest ./internal/platform/
 ```
 
 The extension's tests can also run against a live console:
