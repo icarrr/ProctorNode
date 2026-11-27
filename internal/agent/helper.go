@@ -193,6 +193,9 @@ func (s *supervisor) handle(hc *helperConn, f helperipc.Frame) {
 		if st, err := s.a.Store.Load(); err == nil && h.Caps.Lock {
 			hc.w.JSON(helperipc.TLock, helperipc.LockRequest{Locked: st.Locked, Message: st.LockMessage})
 		}
+		if st, err := s.a.Store.Load(); err == nil && st.KeepAwake {
+			hc.w.JSON(helperipc.TKeepAwake, protocol.KeepAwakeParams{On: true})
+		}
 		s.mu.Lock()
 		screen := s.screen
 		s.mu.Unlock()

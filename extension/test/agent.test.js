@@ -61,6 +61,15 @@ function makeDeps(overrides = {}) {
       blockedUrl: () => 'chrome-extension://pn/blocked.html',
     },
     screen: { capture: async () => ({ bytes: new Uint8Array([0xff, 0xd8]), width: 640, height: 360, key: 'a' }) },
+    power: {
+      on: false,
+      async set(on) {
+        this.on = on
+      },
+      async isOn() {
+        return this.on
+      },
+    },
     lock: {
       locked: false,
       async set(l, m) {
@@ -126,6 +135,7 @@ test('registers, authenticates via subprotocol and says hello', async () => {
   assert.equal(hello.payload.capabilities.processes, true)
   assert.equal(hello.payload.capabilities.screen, true)
   assert.equal(hello.payload.capabilities.input, false)
+  assert.equal(hello.payload.capabilities.keep_awake, true)
   assert.ok(ws.sent.some((m) => m.type === 'heartbeat'))
 })
 
@@ -361,4 +371,15 @@ test('policy: running exam enforces rules and redirects open tabs; finishing cle
   await tick()
   assert.deepEqual(calls.enforce.at(-1), [])
   assert.equal(calls.redirect.length, 1)
+})
+
+test('keep-awake command holds the request and telemetry reports it', async () => {
+  const { deps } = makeDeps()
+  const { agent, ws } = await connected(deps)
+  await ws.receive({ type: 'command', id: 'k1', payload: { action: 'power.keep_awake', params: { on: true } } })
+  assert.equal(ws.sent.find((m) => m.id === 'k1').payload.ok, true)
+  assert.equal(deps.power.on, true)
+  assert.equal((await agent.telemetry()).awake, true)
+  await ws.receive({ type: 'command', id: 'k2', payload: { action: 'power.keep_awake', params: { on: false } } })
+  assert.equal(deps.power.on, false)
 })

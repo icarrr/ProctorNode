@@ -1,6 +1,6 @@
 /* global chrome */
 import { Agent } from './agent.js'
-import { device, downloads, lock, screen, storage, system, tabs, watchLockWindow, web } from './chromeapi.js'
+import { device, downloads, lock, power, screen, storage, system, tabs, watchLockWindow, web } from './chromeapi.js'
 
 const agent = new Agent({
   storage,
@@ -11,6 +11,7 @@ const agent = new Agent({
   device,
   screen,
   web,
+  power,
   WebSocket,
   fetch: (...args) => fetch(...args),
   log: (...args) => console.log('[ProctorNode]', ...args),
@@ -34,4 +35,5 @@ chrome.storage.onChanged.addListener((_, area) => {
 })
 
 lock.restore()
+power.restore()
 agent.start()

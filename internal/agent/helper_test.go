@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,6 +50,9 @@ func (d *recordingDesktop) Inject(ev protocol.InputEvent) error {
 	return appendLine(d.path+".input", ev.Kind+":"+ev.Code)
 }
 func (d *recordingDesktop) Banner(text string) error { return appendLine(d.path+".banner", text) }
+func (d *recordingDesktop) SetAwake(on bool) error {
+	return os.WriteFile(d.path+".awake", []byte(strconv.FormatBool(on)), 0o644)
+}
 
 func appendLine(path, line string) error {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -229,4 +233,16 @@ func TestSupervisorWithoutSessionQueuesScreen(t *testing.T) {
 	if sup.screen == nil {
 		t.Fatal("desired capture not kept for the next helper")
 	}
+}
+
+func TestSupervisorReappliesKeepAwakeAfterRestart(t *testing.T) {
+	h := newSupervisorHarness(t, State{KeepAwake: true})
+	awake := func() string { b, _ := os.ReadFile(h.state + ".awake"); return string(b) }
+	waitFor(t, "helper keeps the session awake", func() bool { return awake() == "true" })
+
+	firstPID := h.lastPID.Load()
+	os.Remove(h.state + ".awake")
+	proc, _ := os.FindProcess(int(firstPID))
+	proc.Kill()
+	waitFor(t, "respawned helper keeps it awake", func() bool { return h.lastPID.Load() != firstPID && awake() == "true" })
 }

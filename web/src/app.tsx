@@ -13,6 +13,7 @@ import { ScreenWall } from './pages/ScreenWall'
 import { Exams } from './pages/Exams'
 import { ExamDetail } from './pages/ExamDetail'
 import { ME_CHANGED, ThemeToggle } from './components/ui'
+import { AlertCenter } from './components/AlertCenter'
 
 /** Hash routes: #/ · #/devices/:id · #/rooms · #/audit · #/settings */
 function useRoute(): string[] {
@@ -109,6 +110,7 @@ function Shell({ user, onLogout }: { user: User; onLogout: () => void }) {
               {connected ? 'Live' : 'Reconnecting'}
             </span>
             <span class="user">{user.username}</span>
+            <AlertCenter />
             <ThemeToggle />
             <button class="btn btn-small" onClick={onLogout}>
               Log out

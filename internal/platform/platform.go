@@ -28,6 +28,7 @@ func Capabilities() protocol.Capabilities {
 		Lock:         lockSupported(),
 		Screen:       remoteSupported(),
 		Input:        remoteSupported(),
+		KeepAwake:    keepAwakeSupported(),
 	}
 }
 

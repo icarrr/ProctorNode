@@ -69,7 +69,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 	def, ok := operatorActions[req.Action]
 	isLock := req.Action == "lock" || req.Action == "unlock"
-	if !ok && !isLock {
+	isAwake := req.Action == "keep_awake" || req.Action == "allow_sleep"
+	if !ok && !isLock && !isAwake {
 		writeError(w, http.StatusBadRequest, "unknown action "+req.Action)
 		return
 	}
@@ -97,13 +98,20 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	results := missing
 	forEach(targets, bulkConcurrency, func(d device.Device) {
 		var res ActionResult
-		if isLock {
+		switch {
+		case isLock:
 			res = s.setLock(r.Context(), d, req.Action == "lock", req.Message)
 			def.audit = audit.ActionUnlockDevice
 			if req.Action == "lock" {
 				def.audit = audit.ActionLockDevice
 			}
-		} else {
+		case isAwake:
+			res = s.setKeepAwake(r.Context(), d, req.Action == "keep_awake")
+			def.audit = audit.ActionKeepAwakeOff
+			if req.Action == "keep_awake" {
+				def.audit = audit.ActionKeepAwakeOn
+			}
+		default:
 			res = s.runOnDevice(r.Context(), d, def)
 		}
 		detail, result := res.Status, audit.ResultSuccess
@@ -230,6 +238,49 @@ func (s *Server) setLock(ctx context.Context, d device.Device, locked bool, mess
 		}
 	}
 	return out
+}
+
+// setKeepAwake records the desired keep-awake state and pushes it if the
+// device is online. Offline devices get it when they connect.
+func (s *Server) setKeepAwake(ctx context.Context, d device.Device, on bool) ActionResult {
+	out := ActionResult{DeviceID: d.ID, Name: d.Name}
+	if !d.Approved {
+		out.Status = StatusNotApproved
+		return out
+	}
+	if err := s.Devices.SetKeepAwake(ctx, d.ID, on); err != nil {
+		out.Status, out.Error = StatusError, err.Error()
+		return out
+	}
+	defer s.pushDevice(d.ID)
+	switch {
+	case !s.Registry.IsOnline(d.ID):
+		out.Status = StatusQueued
+		return out
+	case !d.Capabilities.KeepAwake:
+		// Stored anyway: an agent updated later picks it up on connect.
+		out.Status, out.Error = StatusUnsupported, "agent too old or platform without keep-awake"
+		return out
+	}
+	res, err := s.agents.request(ctx, d.ID, protocol.ActionKeepAwake, protocol.KeepAwakeParams{On: on}, commandTimeout)
+	out = withResult(out, res, err)
+	if out.Status == StatusOffline {
+		out.Status = StatusQueued
+	}
+	return out
+}
+
+// pushKeepAwake sends the stored keep-awake state to a device that just connected.
+func (s *Server) pushKeepAwake(d device.Device, caps protocol.Capabilities) {
+	if !d.Approved || !caps.KeepAwake {
+		return
+	}
+	go func() {
+		if _, err := s.agents.request(contextBG(), d.ID, protocol.ActionKeepAwake,
+			protocol.KeepAwakeParams{On: d.KeepAwake}, commandTimeout); err != nil {
+			s.Log.Debug("push keep-awake", "device", d.ID, "err", err)
+		}
+	}()
 }
 
 // pushLockState sends the stored desired state to a device that just connected.

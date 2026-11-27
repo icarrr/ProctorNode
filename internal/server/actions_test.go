@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -376,5 +377,51 @@ func TestLockIsDesiredStateAndResentOnConnect(t *testing.T) {
 	unlocks, _ := h.srv.Audit.List(ctx, audit.Filter{Action: audit.ActionUnlockDevice})
 	if len(locks) != 4 || len(unlocks) != 1 {
 		t.Fatalf("audit: %d locks, %d unlocks", len(locks), len(unlocks))
+	}
+}
+
+func TestKeepAwakeRoomToggle(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	ctx := context.Background()
+	room, _ := h.srv.Devices.CreateRoom(ctx, "Lab 1")
+	awakeIs := func(on bool) func(protocol.Command) bool {
+		return func(c protocol.Command) bool {
+			var p protocol.KeepAwakeParams
+			return c.Action == protocol.ActionKeepAwake && json.Unmarshal(c.Params, &p) == nil && p.On == on
+		}
+	}
+	pc := h.connectAgent(t, "pc-a", protocol.Capabilities{KeepAwake: true}, true, okReply)
+	h.srv.Devices.Update(ctx, pc.id, "PC-A", &room.ID, true)
+	pc.next(t, awakeIs(false)) // stored state pushed on connect
+	old := h.connectAgent(t, "pc-old", protocol.Capabilities{}, true, okReply)
+	h.srv.Devices.Update(ctx, old.id, "PC-OLD", &room.ID, true)
+	offID, _, _ := h.srv.Devices.Register(ctx, device.Registration{MachineID: "pc-off", Hostname: "pc-off"})
+	h.srv.Devices.Update(ctx, offID, "PC-OFF", &room.ID, true)
+
+	var results []ActionResult
+	h.do("POST", "/api/actions", map[string]any{"action": "keep_awake", "room_id": room.ID}, &results)
+	got := map[string]ActionResult{}
+	for _, r := range results {
+		got[r.DeviceID] = r
+	}
+	if got[pc.id].Status != StatusOK || got[offID].Status != StatusQueued || got[old.id].Status != StatusUnsupported {
+		t.Fatalf("results: %+v", results)
+	}
+	pc.next(t, awakeIs(true))
+	for _, id := range []string{pc.id, offID, old.id} {
+		if d, _ := h.srv.Devices.Get(ctx, id); !d.KeepAwake {
+			t.Fatalf("desired state not stored for %s", id)
+		}
+	}
+
+	// The offline device gets it when it connects.
+	off := h.connectAgent(t, "pc-off", protocol.Capabilities{KeepAwake: true}, true, okReply)
+	off.next(t, awakeIs(true))
+
+	h.do("POST", "/api/actions", map[string]any{"action": "allow_sleep", "device_ids": []string{pc.id}}, &results)
+	pc.next(t, awakeIs(false))
+	if on, _ := h.srv.Audit.List(ctx, audit.Filter{Action: audit.ActionKeepAwakeOn}); len(on) != 3 {
+		t.Fatalf("audit on: %d", len(on))
 	}
 }

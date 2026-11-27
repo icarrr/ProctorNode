@@ -161,10 +161,12 @@ func (s *Server) Handler() http.Handler {
 	op("POST /api/exams", s.handleCreateExam)
 	op("GET /api/exams/{id}", s.handleGetExam)
 	op("PATCH /api/exams/{id}", s.handleUpdateExam)
+	op("POST /api/exams/{id}/allow", s.handleAllowFromAlert)
 	op("DELETE /api/exams/{id}", s.handleDeleteExam)
 	op("POST /api/exams/{id}/transition", s.handleExamTransition)
 	op("GET /api/exams/{id}/readiness", s.handleExamReadiness)
 	op("GET /api/exams/{id}/alerts", s.handleExamAlerts)
+	op("GET /api/alerts/open", s.handleOpenAlerts)
 	op("POST /api/alerts/{id}/ack", s.handleAckAlert)
 
 	op("GET /api/transfers", s.handleListTransfers)

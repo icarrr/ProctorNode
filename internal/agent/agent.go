@@ -38,6 +38,7 @@ type Agent struct {
 	PowerDelay   time.Duration                                       // default 3s
 	FindSession  func() (platform.Session, bool, error)              // default platform.ActiveSession
 	StartHelper  func(platform.Session) (platform.HelperProc, error) // default: this binary, session-helper
+	Awake        platform.KeepAwake                                  // default platform.SystemKeepAwake
 
 	sys systemInfo
 	dl  *downloader
@@ -102,6 +103,13 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.sup.onFrame = a.forwardHelperFrame
 	a.pm = &policyMonitor{a: a}
 	go a.pm.run(ctx)
+	// Keep-awake is desired state: hold it again after a reboot or restart,
+	// before the console is even reachable.
+	if st, err := a.Store.Load(); err == nil && st.KeepAwake {
+		if err := a.awake().Set(true); err != nil {
+			a.Log.Warn("keep-awake", "err", err)
+		}
+	}
 	go a.sup.run(ctx)
 	a.Log.Info("agent starting", "version", AgentVersion, "hostname", a.sys.Hostname, "os", a.sys.OSVersion,
 		"state", a.Store.Path())
@@ -381,6 +389,9 @@ func (a *Agent) telemetry() protocol.Telemetry {
 	t := collectTelemetry()
 	if a.pm != nil {
 		t.Violations = a.pm.violations()
+	}
+	if a.capabilities().KeepAwake {
+		t.Awake = a.awake().Held()
 	}
 	if a.sup == nil {
 		return t

@@ -25,6 +25,9 @@ type State struct {
 	Locked      bool   `json:"locked,omitempty"`
 	LockMessage string `json:"lock_message,omitempty"`
 
+	// Desired keep-awake state (operator toggle), re-applied at start-up.
+	KeepAwake bool `json:"keep_awake,omitempty"`
+
 	// Exam policy pushed by the console (kept across restarts).
 	Policy protocol.Policy `json:"policy,omitempty"`
 }

@@ -35,7 +35,8 @@ const (
 	TKeyframe    = "screen.keyframe"
 	TRemoteBegin = "remote.begin" // RemoteRequest
 	TRemoteEnd   = "remote.end"
-	TInput       = "input" // protocol.InputEvent
+	TInput       = "input"      // protocol.InputEvent
+	TKeepAwake   = "keep_awake" // protocol.KeepAwakeParams
 )
 
 // Message types, helper → service.

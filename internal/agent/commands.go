@@ -25,6 +25,13 @@ func (a *Agent) capabilities() protocol.Capabilities {
 	return platform.Capabilities()
 }
 
+func (a *Agent) awake() platform.KeepAwake {
+	if a.Awake != nil {
+		return a.Awake
+	}
+	return platform.SystemKeepAwake()
+}
+
 func (a *Agent) power() platform.Power {
 	if a.Power != nil {
 		return a.Power
@@ -85,6 +92,27 @@ func (a *Agent) dispatch(ctx context.Context, cmd protocol.Command) protocol.Res
 			return protocol.ResultError(protocol.CodeError, err)
 		}
 		return protocol.ResultOK(procs)
+
+	case protocol.ActionKeepAwake:
+		if !caps.KeepAwake {
+			return protocol.ResultError(protocol.CodeUnsupported, platform.ErrUnsupported)
+		}
+		var p protocol.KeepAwakeParams
+		if json.Unmarshal(cmd.Params, &p) != nil {
+			return protocol.ResultError(protocol.CodeBadRequest, errors.New("invalid power.keep_awake params"))
+		}
+		if _, err := a.Store.Update(func(st *State) { st.KeepAwake = p.On }); err != nil {
+			return protocol.ResultError(protocol.CodeError, err)
+		}
+		if err := a.awake().Set(p.On); err != nil {
+			return protocol.ResultError(protocol.CodeError, err)
+		}
+		if a.sup != nil {
+			a.sup.Send(helperipc.TKeepAwake, p) // screensaver/display in the session; resent on helper start
+		}
+		a.Log.Info("keep-awake set by console", "on", p.On)
+		a.stateChanged()
+		return protocol.ResultOK(nil)
 
 	case protocol.ActionLockSet:
 		if !caps.Lock {

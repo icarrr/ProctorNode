@@ -208,6 +208,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	if d.Approved {
 		s.resendPending(d.ID)
 		s.pushLockState(d, hello.Capabilities)
+		s.pushKeepAwake(d, hello.Capabilities)
 		s.onAgentScreenConnect(d.ID)
 		s.pushExamPolicy(d)
 	}

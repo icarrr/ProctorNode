@@ -3,7 +3,7 @@ import {
   enforcing, evaluateTabs, fail, frameHeader, ok,
 } from './protocol.js'
 
-export const AGENT_VERSION = '0.2.0'
+export const AGENT_VERSION = '0.3.0'
 
 /** chrome.tabs.captureVisibleTab allows 2 calls per second. */
 const MIN_CAPTURE_MS = 550
@@ -19,6 +19,7 @@ const CAPTURE_ERROR = "Active window can't be captured (an app or a system page 
  *   system   { cpu(), memory() }            chrome.system.* shapes
  *   tabs     { list(), redirect(tabId, host) } chrome.tabs.Tab[]
  *   web      { enforce(rules), blockedUrl() } declarativeNetRequest dynamic rules
+ *   power    { set(on), isOn() }            chrome.power keep-awake, persisted
  *   screen   { capture({width, quality}) → {bytes, width, height, key} }
  *   lock     { set(locked, message), isLocked() }
  *   downloads{ download({url, headers, filename}, onProgress) → Promise }
@@ -279,6 +280,7 @@ export class Agent {
       disk: 0, // ChromeOS does not expose internal disk usage to extensions
       uptime: 0,
       locked: await this.d.lock.isLocked(),
+      awake: await this.d.power.isOn(),
       helper: true,
       disk_free_gb: 0,
       time: Date.now(),
@@ -325,6 +327,9 @@ export class Agent {
           this.checkPolicy().catch((e) => this.d.log('policy check failed:', e.message))
           return ok()
         }
+        case ACTION.KEEP_AWAKE:
+          await this.d.power.set(!!(cmd.params || {}).on)
+          return ok()
         case ACTION.SCREEN_START:
           this.startScreen(cmd.params || {})
           return ok()

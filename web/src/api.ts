@@ -112,7 +112,10 @@ export const api = {
     request<{ exam: Exam; notes: string[] }>('POST', `/api/exams/${id}/transition`, { to }),
   readiness: (id: number) => request<Readiness[]>('GET', `/api/exams/${id}/readiness`),
   alerts: (id: number) => request<Alert[]>('GET', `/api/exams/${id}/alerts`),
-  ackAlert: (id: number) => request<Alert>('POST', `/api/alerts/${id}/ack`),
+  ackAlert: (id: number, allMatching = false) =>
+    request<Alert>('POST', `/api/alerts/${id}/ack`, allMatching ? { all_matching: true } : undefined),
+  openAlerts: () => request<Alert[]>('GET', '/api/alerts/open'),
+  allowFromAlert: (examId: number, alertId: number) => request<Exam>('POST', `/api/exams/${examId}/allow`, { alert_id: alertId }),
 
   users: () => request<User[]>('GET', '/api/users'),
   createUser: (username: string, password: string) => request<User>('POST', '/api/users', { username, password }),

@@ -3,7 +3,7 @@ import { api } from '../api'
 import { live, useLive } from '../live'
 import { formatAgo, formatTime, formatUptime, osLabel } from '../format'
 import type { Capabilities } from '../types'
-import { Confirm, DeviceForm, Empty, LockBadge, Meter, Modal, StatusBadge } from '../components/ui'
+import { Confirm, DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge } from '../components/ui'
 import { ActionsTab, ProcessesTab } from './DeviceTabs'
 import { TransferList } from '../components/files'
 import { ScreenTab } from './ScreenTab'
@@ -51,7 +51,7 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
       <header class="detail-head">
         <div>
           <h1>
-            {d.name} <StatusBadge device={d} /> <LockBadge device={d} />
+            {d.name} <StatusBadge device={d} /> <LockBadge device={d} /> <AwakeBadge device={d} />
           </h1>
           <p class="muted">
             {osLabel(d.os, d.os_version)} · <span class="mono">{d.ip}</span> · {room ? room.name : 'Unassigned'}

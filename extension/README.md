@@ -10,6 +10,7 @@ protocol as `proctornode-agent` and reports a smaller set of capabilities.
 | Processes | ✓ | Reported as **open tabs** (title and URL), shown in the console's "Tabs" tab. |
 | Lock | ✓ (weak) | A fullscreen window that takes focus back and reopens if closed. It's a deterrent only: ChromeOS gives extensions no way to block the keyboard or the shelf. |
 | File transfer | ✓ | Saved to `Downloads/ProctorNode/`. The console's destination folder is ignored, and the browser download manager can't verify SHA-256, so integrity relies on TLS. |
+| Keep awake | ✓ | `chrome.power.requestKeepAwake('display')`: no dimming, screen-off, idle lock or idle sleep while the operator has it on. It survives restarts. Closing the lid still sleeps unless Google Admin sets *Lid close action*. |
 | Screen (Screen Wall, focus view) | ✓ (active tab) | The active tab of the front browser window, at up to 2 fps. Android apps, the Files app and `chrome://` pages can't be captured, so the tile shows a note instead. |
 | Site blocking | ✓ while an exam runs | Allow-list exams redirect every other site to a "Site blocked" page. Block-list exams block the listed sites. Tabs already open on blocked sites are redirected within 5 s, and every attempt still raises an alert. Blocking stops when the exam finishes. |
 | Restart / shutdown, remote control | ✗ | Not available to extensions without kiosk mode or admin policy. |

@@ -29,6 +29,10 @@ The basic workflow:
   discovery, and HTTPS with certificate pinning on the agents.
 - **Control:**
   - restart, shut down, lock and unlock one device, a selection, or a whole room;
+  - **Keep awake / Allow sleep**: holds off sleep, screen dimming and the idle screen lock (Windows,
+    Linux, Chromebook), through each OS's keep-awake API. The cursor is never moved. It survives reboots.
+    A closed laptop lid still sleeps; set that in the power plan or, for Chromebooks, with the Google
+    Admin policy *Lid close action*;
   - a live process list;
   - file distribution with progress per device.
 
@@ -223,7 +227,13 @@ add `--data-dir DIR` if the console uses one.
 3. **Get ready:** the files are sent, the policy is pushed, and the room locks. Wait for the
    readiness table to turn green.
 4. **Start exam:** the room unlocks and application monitoring starts. Alerts appear live.
-   The exam page links to the Screen Wall for that room.
+   The exam page links to the Screen Wall for that room. Forgot an app or site? **Edit rules**
+   changes the name, apps and websites of a running exam, and the room gets them at once. In an
+   allow-list exam, **Allow** on an "unlisted" alert adds that app or site in one click.
+   Rule warnings pop up on **every** console page, not just the exam page: a card per app or site,
+   with the devices that tried it, a sound and a count on the top-bar bell. From the card you can
+   **Allow**, **Keep blocked**, **View screen** or **Lock** the PC(s). Sound and desktop notifications
+   can be switched on or off in the bell panel.
 5. **Finish exam**, then **Complete**: the policy is removed and the room unlocks.
 
 ## Configuration

@@ -181,7 +181,7 @@ func (a *App) Serve(ctx context.Context, opt ServeOptions) error {
 		Files: filetransfer.New(a.DB, a.Paths.Files),
 		Exams: exam.New(a.DB),
 		WebFS: opt.WebFS, Info: info, Log: log, AgentsDir: cfg.ResolveAgentsDir(),
-		ExtensionFS: opt.ExtensionFS,
+		ExtensionFS:          opt.ExtensionFS,
 		OnCredentialsChanged: func() { a.CleanupInitialPassword(context.Background()) },
 	})
 	httpSrv := &http.Server{

@@ -305,3 +305,61 @@ func decodeJSON(t *testing.T, resp *http.Response, v any) {
 		t.Fatal(err)
 	}
 }
+
+type fakeAwake struct {
+	mu   sync.Mutex
+	on   bool
+	sets int
+}
+
+func (f *fakeAwake) Set(on bool) error { f.mu.Lock(); f.on = on; f.sets++; f.mu.Unlock(); return nil }
+func (f *fakeAwake) Held() bool        { f.mu.Lock(); defer f.mu.Unlock(); return f.on }
+
+func TestKeepAwakeCommandPersistsAndReports(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	aw := &fakeAwake{}
+	a := &Agent{
+		Store:        store,
+		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Capabilities: func() protocol.Capabilities { return protocol.Capabilities{KeepAwake: true} },
+		Awake:        aw,
+	}
+	on, _ := json.Marshal(protocol.KeepAwakeParams{On: true})
+	if res := a.dispatch(context.Background(), protocol.Command{Action: protocol.ActionKeepAwake, Params: on}); !res.OK {
+		t.Fatalf("keep awake: %+v", res)
+	}
+	if st, _ := store.Load(); !st.KeepAwake || !aw.Held() {
+		t.Fatalf("not held/persisted: %+v held=%v", st, aw.Held())
+	}
+	if !a.telemetry().Awake {
+		t.Fatal("telemetry does not report awake")
+	}
+	off, _ := json.Marshal(protocol.KeepAwakeParams{On: false})
+	a.dispatch(context.Background(), protocol.Command{Action: protocol.ActionKeepAwake, Params: off})
+	if st, _ := store.Load(); st.KeepAwake || aw.Held() {
+		t.Fatal("not released")
+	}
+
+	// Without the capability the command is refused and nothing is touched.
+	a.Capabilities = func() protocol.Capabilities { return protocol.Capabilities{} }
+	before := aw.sets
+	if res := a.dispatch(context.Background(), protocol.Command{Action: protocol.ActionKeepAwake, Params: on}); res.OK || res.Code != protocol.CodeUnsupported {
+		t.Fatalf("unsupported: %+v", res)
+	}
+	if aw.sets != before {
+		t.Fatal("keep-awake changed despite missing capability")
+	}
+}
+
+func TestKeepAwakeReappliedAtStart(t *testing.T) {
+	c := newConsole(t)
+	aw := &fakeAwake{}
+	runAgent(t, State{ServerURL: c.ts.URL, KeepAwake: true}, func(a *Agent) {
+		a.Awake = aw
+		a.Capabilities = func() protocol.Capabilities { return protocol.Capabilities{KeepAwake: true} }
+	})
+	waitFor(t, "held after start", aw.Held)
+}

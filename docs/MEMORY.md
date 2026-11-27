@@ -145,6 +145,22 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   input). Runtime problems such as Wayland, no session or a missing helper show up as
   `telemetry.lock_note` or `screen.info.error`, instead of a dynamic capabilities event.
 
+## Keep awake (2026-11-27)
+- **Operator toggle** per device, selection or room: the actions `keep_awake`/`allow_sleep`. The desired state is
+  stored in `devices.keep_awake` (migration 0006), resent on every connect and kept in `agent.json`/extension storage,
+  so it survives reboots and console outages, like lock.
+- **OS APIs, not cursor jiggling** (the user suggested moving the mouse after 2 idle minutes; rejected). Jiggling
+  fights the student's input, needs input injection (impossible on Chromebook and Wayland), and doesn't stop every
+  sleep path. What is used instead:
+  - **Windows:** `SetThreadExecutionState`, system + display, on an OS-locked thread in the service, plus display
+    in the session helper.
+  - **Linux:** `systemd-inhibit --what=sleep:idle … cat` fed by a pipe, so an agent crash releases it, plus the
+    X screensaver reset every 30 s and DPMS off in the helper.
+  - **ChromeOS:** `chrome.power.requestKeepAwake('display')`.
+- **Limit:** closing the lid still sleeps. That needs a power plan or the Admin `LidCloseAction`.
+- Agents too old to support it report the capability as false; the desired state is still stored and applied
+  after an update.
+
 ## Remote screen and control (3)
 - Measured on an M-series Mac: 1280×720 keyframe 27 ms (worst-case noise), typical small change
   0.36 ms, 1080p→720p scaling 10.7 ms. Focus at 15 fps is about 20% of one core; expect 2–3× that on
@@ -213,6 +229,22 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   extension's POST carries `Origin: chrome-extension://…`.
 
 ## Proctoring (4)
+- **Editing active exams (2026-11-27):** Ready, Running and Finishing exams can still change their **name and
+  rules** (mode, apps, websites) via `PATCH /api/exams/{id}` → `UpdateRules`. The new policy is pushed to the
+  room at once, and the audit records a `+x -y` diff. Room, files and lock options are fixed after Preparing,
+  because they were already acted on at Ready. Completed exams are read-only.
+  - **Alert center (2026-11-27):** rule warnings show on every console page (`web/src/components/AlertCenter.tsx`
+  in the Shell), not only on the exam page. It is seeded from `GET /api/alerts/open` (open alerts of running
+  exams) on sign-in and on each live reconnect, then follows `alert.new`/`alert.updated`. Live alert payloads
+  carry `exam_name`/`exam_mode` (not stored).
+  - **Grouping:** alerts are grouped by exam + kind + name, and one decision covers the group: Allow, and Ack
+    with `{"all_matching": true}`, use `AcknowledgeMatching`. The per-device Acknowledge on the exam page stays
+    single.
+  - **Notifying:** a beep (WebAudio, mutable per browser) and the tab title `(n) ProctorNode`. Desktop
+    notifications are opt-in through a button, never prompted on load.
+- **Allow from an alert:** `POST /api/exams/{id}/allow {alert_id}` covers `unlisted_app`/`unlisted_url` in
+    allow-list exams. It is a server-side append (compare-and-set on the settings JSON, so concurrent clicks
+    don't lose items), then pushes the policy and acknowledges the alert.
 - Lifecycle: preparing → ready → running → finishing → completed, plus ready → preparing. Status
   changes are compare-and-set, and **one active exam per room** is enforced.
 - Ready pushes the policy (inactive), sends the exam files and optionally locks. Running unlocks

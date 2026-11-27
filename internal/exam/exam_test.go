@@ -103,3 +103,102 @@ func TestAlerts(t *testing.T) {
 		t.Fatalf("double ack: %v", err)
 	}
 }
+
+func TestUpdateRulesWhileActive(t *testing.T) {
+	s, room := setup(t)
+	ctx := context.Background()
+	e, _ := s.Create(ctx, "Math", &room, Settings{Mode: protocol.PolicyAllowlist, URLs: []string{"exam.school.edu"},
+		LockUntilRunning: true, FileIDs: []int64{7}}, "admin")
+	if _, _, err := s.UpdateRules(ctx, e.ID, "Math", e.Settings); !errors.Is(err, ErrNotEditable) {
+		t.Fatalf("preparing goes through Update: %v", err)
+	}
+	s.Transition(ctx, e.ID, Preparing, Ready)
+	s.Transition(ctx, e.ID, Ready, Running)
+
+	before, after, err := s.UpdateRules(ctx, e.ID, " Math final ", Settings{
+		Mode: protocol.PolicyAllowlist, Apps: []string{"calc.exe"}, URLs: []string{"exam.school.edu", "accounts.google.com"},
+		LockUntilRunning: false, FileIDs: []int64{}, // ignored once active
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Settings.URLs) != 1 || after.Name != "Math final" || len(after.Settings.URLs) != 2 || after.Settings.Apps[0] != "calc.exe" {
+		t.Fatalf("rules: %+v", after)
+	}
+	if !after.Settings.LockUntilRunning || len(after.Settings.FileIDs) != 1 || *after.RoomID != room {
+		t.Fatalf("fixed fields changed: %+v", after)
+	}
+	if p := after.Policy(); !p.Active || len(p.URLs) != 2 {
+		t.Fatalf("policy: %+v", p)
+	}
+
+	s.Transition(ctx, e.ID, Running, Finishing)
+	s.Transition(ctx, e.ID, Finishing, Completed)
+	if _, _, err := s.UpdateRules(ctx, e.ID, "x", after.Settings); !errors.Is(err, ErrNotEditable) {
+		t.Fatalf("completed: %v", err)
+	}
+}
+
+func TestAllowItem(t *testing.T) {
+	s, room := setup(t)
+	ctx := context.Background()
+	e, _ := s.Create(ctx, "Math", &room, Settings{Mode: protocol.PolicyAllowlist, URLs: []string{"exam.school.edu"}}, "admin")
+	if _, err := s.AllowItem(ctx, e.ID, "unlisted_url", "wikipedia.org"); !errors.Is(err, ErrNotEditable) {
+		t.Fatalf("preparing: %v", err)
+	}
+	s.Transition(ctx, e.ID, Preparing, Ready)
+	s.Transition(ctx, e.ID, Ready, Running)
+
+	got, err := s.AllowItem(ctx, e.ID, "unlisted_url", "wikipedia.org")
+	if err != nil || len(got.Settings.URLs) != 2 {
+		t.Fatalf("allow url: %+v %v", got.Settings, err)
+	}
+	got, _ = s.AllowItem(ctx, e.ID, "unlisted_url", "Wikipedia.org") // dedupe, case-insensitive
+	if len(got.Settings.URLs) != 2 {
+		t.Fatalf("duplicate added: %v", got.Settings.URLs)
+	}
+	if got, err = s.AllowItem(ctx, e.ID, "unlisted_app", "calc.exe"); err != nil || len(got.Settings.Apps) != 1 {
+		t.Fatalf("allow app: %+v %v", got.Settings, err)
+	}
+	if _, err := s.AllowItem(ctx, e.ID, "blocked_url", "x.com"); err == nil {
+		t.Fatal("blocked_url accepted")
+	}
+
+	b, _ := s.Create(ctx, "Block", &room, Settings{Mode: protocol.PolicyBlocklist}, "admin")
+	if _, err := s.AllowItem(ctx, b.ID, "unlisted_url", "x.com"); !errors.Is(err, ErrNotEditable) && !errors.Is(err, ErrNotAllowList) {
+		t.Fatalf("blocklist: %v", err)
+	}
+}
+
+func TestOpenAlertsAndAcknowledgeMatching(t *testing.T) {
+	s, room := setup(t)
+	ctx := context.Background()
+	e, _ := s.Create(ctx, "Essay", &room, Settings{Mode: protocol.PolicyAllowlist}, "admin")
+	s.Transition(ctx, e.ID, Preparing, Ready)
+	s.Transition(ctx, e.ID, Ready, Running)
+	add := func(dev, kind, name string) {
+		s.AddAlert(ctx, e.ID, dev, dev, protocol.Violation{ExamID: e.ID, Kind: kind, Name: name})
+	}
+	add("pc-1", "unlisted_url", "wikipedia.org")
+	add("pc-2", "unlisted_url", "wikipedia.org")
+	add("pc-3", "unlisted_url", "youtube.com")
+	add("pc-1", "unlisted_app", "wikipedia.org") // same name, other kind: not matched
+
+	open, err := s.OpenAlerts(ctx, 0)
+	if err != nil || len(open) != 4 || open[0].ExamName != "Essay" || open[0].ExamMode != protocol.PolicyAllowlist {
+		t.Fatalf("open: %+v %v", open, err)
+	}
+	acked, err := s.AcknowledgeMatching(ctx, e.ID, "unlisted_url", "wikipedia.org", "budi")
+	if err != nil || len(acked) != 2 || acked[0].AcknowledgedBy != "budi" {
+		t.Fatalf("acked: %+v %v", acked, err)
+	}
+	if open, _ = s.OpenAlerts(ctx, 0); len(open) != 2 {
+		t.Fatalf("after ack: %+v", open)
+	}
+
+	// Finished exams drop out of the alert center.
+	s.Transition(ctx, e.ID, Running, Finishing)
+	if open, _ = s.OpenAlerts(ctx, 0); len(open) != 0 {
+		t.Fatalf("finishing exam still listed: %+v", open)
+	}
+}

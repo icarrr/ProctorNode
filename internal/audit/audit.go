@@ -35,6 +35,8 @@ const (
 	ActionSendFile         = "SEND_FILE"
 	ActionLockDevice       = "LOCK_DEVICE"
 	ActionUnlockDevice     = "UNLOCK_DEVICE"
+	ActionKeepAwakeOn      = "KEEP_AWAKE_ON"
+	ActionKeepAwakeOff     = "KEEP_AWAKE_OFF"
 	ActionRemoteStart      = "REMOTE_SESSION_STARTED"
 	ActionRemoteEnd        = "REMOTE_SESSION_ENDED"
 	ActionExamCreated      = "EXAM_CREATED"

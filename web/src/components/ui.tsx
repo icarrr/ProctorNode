@@ -49,6 +49,18 @@ export function StatusBadge({ device }: { device: Pick<Device, 'status' | 'appro
   return <span class={`badge badge-${device.status}`}>{label[device.status]}</span>
 }
 
+/** "Awake" while the keep-awake request is held; "Awake pending" when asked but not yet held. */
+export function AwakeBadge({ device: d }: { device: Device }) {
+  if (d.telemetry?.awake) return <span class="badge badge-awake" title="Sleep and screen dimming are held off">☀ Awake</span>
+  if (d.keep_awake)
+    return (
+      <span class="badge badge-pending" title={d.online ? 'Applying…' : 'Applies when it reconnects'}>
+        ☀ Awake pending
+      </span>
+    )
+  return null
+}
+
 /** 🔒 Locked when the overlay is showing; "Lock pending" when requested but not yet applied. */
 export function LockBadge({ device: d }: { device: Device }) {
   if (d.telemetry?.locked) return <span class="badge badge-locked">🔒 Locked</span>

@@ -33,6 +33,7 @@ const (
 	ActionProcesses = "processes.list"
 	ActionFileFetch = "file.fetch"
 	ActionLockSet   = "lock.set"
+	ActionKeepAwake = "power.keep_awake" // KeepAwakeParams
 
 	ActionScreenStart    = "screen.start" // ScreenParams
 	ActionScreenStop     = "screen.stop"
@@ -110,6 +111,12 @@ type InputEvent struct {
 }
 
 // LockParams is the desired lock state (lock.set).
+// KeepAwakeParams holds or releases the OS keep-awake request (no sleep,
+// no screen dimming or idle lock).
+type KeepAwakeParams struct {
+	On bool `json:"on"`
+}
+
 type LockParams struct {
 	Locked  bool   `json:"locked"`
 	Message string `json:"message,omitempty"`
@@ -272,6 +279,7 @@ type Capabilities struct {
 	Screen       bool `json:"screen"`
 	Input        bool `json:"input"`
 	Clipboard    bool `json:"clipboard"`
+	KeepAwake    bool `json:"keep_awake"` // can hold off sleep and screen dimming
 }
 
 // Hello is sent by the agent right after the WebSocket opens.
@@ -294,6 +302,7 @@ type Telemetry struct {
 	UptimeSeconds uint64  `json:"uptime"`
 	User          string  `json:"user,omitempty"`      // logged-in desktop user
 	Locked        bool    `json:"locked"`              // lock overlay is showing
+	Awake         bool    `json:"awake,omitempty"`     // keep-awake request is held
 	LockNote      string  `json:"lock_note,omitempty"` // why a desired lock is not showing
 
 	// Health (PRD §34 MVP 4).

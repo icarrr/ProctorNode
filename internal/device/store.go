@@ -47,6 +47,7 @@ type Device struct {
 	CreatedAt    int64                 `json:"created_at"`
 	LockDesired  bool                  `json:"lock_desired"`
 	LockMessage  string                `json:"lock_message"`
+	KeepAwake    bool                  `json:"keep_awake"` // desired: hold off sleep and dimming
 
 	// Live fields (not stored).
 	Online      bool                `json:"online"`
@@ -83,13 +84,13 @@ type Store struct {
 func NewStore(db *sql.DB) *Store { return &Store{DB: db, Now: time.Now} }
 
 const deviceCols = `id, name, hostname, os, os_version, arch, agent_type, agent_version, ip,
-	capabilities, approved, room_id, last_seen, created_at, lock_desired, lock_message`
+	capabilities, approved, room_id, last_seen, created_at, lock_desired, lock_message, keep_awake`
 
 func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 	var d Device
 	var caps string
 	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.OS, &d.OSVersion, &d.Arch, &d.AgentType,
-		&d.AgentVersion, &d.IP, &caps, &d.Approved, &d.RoomID, &d.LastSeen, &d.CreatedAt, &d.LockDesired, &d.LockMessage)
+		&d.AgentVersion, &d.IP, &caps, &d.Approved, &d.RoomID, &d.LastSeen, &d.CreatedAt, &d.LockDesired, &d.LockMessage, &d.KeepAwake)
 	if err != nil {
 		return d, err
 	}
@@ -246,6 +247,18 @@ func (s *Store) Update(ctx context.Context, id, name string, roomID *int64, appr
 // SetLock stores the desired lock state.
 func (s *Store) SetLock(ctx context.Context, id string, locked bool, message string) error {
 	res, err := s.DB.ExecContext(ctx, "UPDATE devices SET lock_desired = ?, lock_message = ? WHERE id = ?", locked, message, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetKeepAwake stores the desired keep-awake state.
+func (s *Store) SetKeepAwake(ctx context.Context, id string, on bool) error {
+	res, err := s.DB.ExecContext(ctx, "UPDATE devices SET keep_awake = ? WHERE id = ?", on, id)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ export interface Capabilities {
   screen: boolean
   input: boolean
   clipboard: boolean
+  keep_awake?: boolean
 }
 
 export interface Telemetry {
@@ -20,6 +21,7 @@ export interface Telemetry {
   uptime: number
   user?: string
   locked: boolean
+  awake?: boolean
   lock_note?: string
   time?: number
   helper?: boolean
@@ -43,6 +45,7 @@ export interface Device {
   last_seen: number | null
   created_at: number
   lock_desired: boolean
+  keep_awake: boolean
   lock_message: string
   online: boolean
   clock_skew_ms: number | null
@@ -181,6 +184,9 @@ export interface Alert {
   created_at: number
   acknowledged_by: string
   acknowledged_at: number | null
+  /** Set on live and open-alert payloads (alert center), not on per-exam lists. */
+  exam_name?: string
+  exam_mode?: 'blocklist' | 'allowlist'
 }
 
 export interface Readiness {

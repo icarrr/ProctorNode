@@ -40,6 +40,9 @@ type x11Desktop struct {
 	bannerGC   xproto.Gcontext
 	bannerImg  *image.RGBA
 	bannerStop chan struct{}
+
+	awakeStop chan struct{} // keep-awake ticker (SetAwake); guarded by mu
+	dpmsWasOn bool
 }
 
 func newX11Desktop() (Desktop, error) {
@@ -154,6 +157,7 @@ func (d *x11Desktop) Unlock() error {
 func (d *x11Desktop) Close() error {
 	d.Unlock()
 	d.Banner("")
+	d.SetAwake(false)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !d.closed {

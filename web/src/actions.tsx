@@ -40,6 +40,23 @@ export const ACTIONS: ActionDef[] = [
     confirm: (n) => `Unlock ${n} computer${n === 1 ? '' : 's'}?`,
   },
   {
+    key: 'keep_awake',
+    label: 'Keep awake',
+    capability: 'keep_awake',
+    destructive: false,
+    allowOffline: true,
+    confirm: (n) =>
+      `Keep ${n} computer${n === 1 ? '' : 's'} awake? Sleep, screen dimming and the idle screen lock are held off until you allow sleep again (a closed laptop lid still sleeps). Offline computers apply it when they reconnect.`,
+  },
+  {
+    key: 'allow_sleep',
+    label: 'Allow sleep',
+    capability: 'keep_awake',
+    destructive: false,
+    allowOffline: true,
+    confirm: (n) => `Let ${n} computer${n === 1 ? '' : 's'} sleep and dim normally again?`,
+  },
+  {
     key: 'restart',
     label: 'Restart',
     capability: 'power',

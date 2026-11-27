@@ -96,9 +96,13 @@ export function Exams() {
   )
 }
 
-/** Create or edit an exam (editing only while Preparing). */
+/**
+ * Create or edit an exam. Once the exam is Ready (`locked`), only the name and
+ * rules can change; room, files and lock options are fixed.
+ */
 export function ExamForm(props: {
   exam?: Exam
+  locked?: boolean
   onSave: (body: { name: string; room_id: number | null; settings: ExamSettings }) => Promise<void>
   onCancel: () => void
 }) {
@@ -146,6 +150,12 @@ export function ExamForm(props: {
         }
       }}
     >
+      {props.locked && (
+        <p class="hint">
+          This exam is under way. Changes to the name, apps and websites apply to the room immediately. Room, files and lock
+          options are fixed once the exam is Ready.
+        </p>
+      )}
       <div class="form-row">
         <label>
           Name
@@ -153,7 +163,7 @@ export function ExamForm(props: {
         </label>
         <label>
           Room
-          <select value={roomId} onChange={(x) => setRoomId(x.currentTarget.value)}>
+          <select value={roomId} onChange={(x) => setRoomId(x.currentTarget.value)} disabled={props.locked}>
             <option value="">— Choose later —</option>
             {[...rooms]
               .sort((a, b) => byName(a.name, b.name))
@@ -194,11 +204,11 @@ export function ExamForm(props: {
       <fieldset class="fieldset">
         <legend>Room control</legend>
         <label class="radio">
-          <input type="checkbox" checked={lockUntilRunning} onChange={(x) => setLockUntilRunning(x.currentTarget.checked)} /> Lock computers
+          <input type="checkbox" checked={lockUntilRunning} disabled={props.locked} onChange={(x) => setLockUntilRunning(x.currentTarget.checked)} /> Lock computers
           from Ready until the exam starts
         </label>
         <label class="radio">
-          <input type="checkbox" checked={lockOnFinish} onChange={(x) => setLockOnFinish(x.currentTarget.checked)} /> Lock computers when the
+          <input type="checkbox" checked={lockOnFinish} disabled={props.locked} onChange={(x) => setLockOnFinish(x.currentTarget.checked)} /> Lock computers when the
           exam finishes
         </label>
       </fieldset>
@@ -215,6 +225,7 @@ export function ExamForm(props: {
               <label class="radio">
                 <input
                   type="checkbox"
+                  disabled={props.locked}
                   checked={fileIds.includes(f.id)}
                   onChange={(x) => setFileIds(x.currentTarget.checked ? [...fileIds, f.id] : fileIds.filter((id) => id !== f.id))}
                 />{' '}

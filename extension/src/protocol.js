@@ -19,6 +19,7 @@ export const ACTION = {
   SCREEN_START: 'screen.start',
   SCREEN_STOP: 'screen.stop',
   SCREEN_KEYFRAME: 'screen.keyframe',
+  KEEP_AWAKE: 'power.keep_awake',
 }
 
 export const CODE = { UNSUPPORTED: 'unsupported', BAD_REQUEST: 'bad_request', ERROR: 'error' }
@@ -135,6 +136,7 @@ export const CAPABILITIES = {
   screen: true, // active browser tab only (chrome.tabs.captureVisibleTab)
   input: false,
   clipboard: false,
+  keep_awake: true, // chrome.power.requestKeepAwake('display')
 }
 
 export function encode(type, payload, id) {

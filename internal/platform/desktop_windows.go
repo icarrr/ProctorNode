@@ -145,6 +145,9 @@ type winDesktop struct {
 	banner     uintptr // remote-assistance strip, 0 when hidden
 	bannerText string
 	quit       chan struct{}
+
+	awakeMu   sync.Mutex
+	awakeStop chan struct{} // keep-awake display request (SetAwake)
 }
 
 func newWinDesktop() (Desktop, error) {
@@ -277,6 +280,7 @@ func (d *winDesktop) Unlock() error {
 func (d *winDesktop) Close() error {
 	d.Unlock()
 	d.Banner("")
+	d.SetAwake(false)
 	select {
 	case <-d.quit:
 	default:

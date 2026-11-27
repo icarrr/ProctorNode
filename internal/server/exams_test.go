@@ -86,9 +86,13 @@ func TestExamLifecycleEndToEnd(t *testing.T) {
 	if code := h.do("POST", "/api/exams/"+itoa(other.ID)+"/transition", map[string]string{"to": "ready"}, nil); code != http.StatusConflict {
 		t.Fatalf("second active exam: %d", code)
 	}
-	if code := h.do("PATCH", "/api/exams/"+itoa(e.ID), map[string]any{"name": "x", "room_id": room.ID}, nil); code != http.StatusConflict {
-		t.Fatalf("edit while ready: %d", code)
+	// Editing a Ready exam changes only name and rules; the room stays.
+	var edited exam.Exam
+	if code := h.do("PATCH", "/api/exams/"+itoa(e.ID), map[string]any{"name": "Math final", "room_id": other.ID,
+		"settings": map[string]any{"apps": []string{"chrome"}}}, &edited); code != 200 || *edited.RoomID != room.ID {
+		t.Fatalf("edit while ready: %d %+v", code, edited)
 	}
+	pc1.next(t, policyIs(e.ID, false))
 
 	// Readiness: pc1 has confirmed the policy, pc2 is offline.
 	var ready []Readiness
@@ -140,5 +144,93 @@ func TestExamLifecycleEndToEnd(t *testing.T) {
 		if list, _ := h.srv.Audit.List(ctx, audit.Filter{Action: a}); len(list) == 0 {
 			t.Errorf("audit missing %s", a)
 		}
+	}
+}
+
+func TestEditRunningExamPushesRulesAndAllowFromAlert(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	ctx := context.Background()
+	room, _ := h.srv.Devices.CreateRoom(ctx, "Room B")
+	cb := h.connectAgent(t, "cb-1", protocol.Capabilities{Processes: true}, true, okReply)
+	h.srv.Devices.Update(ctx, cb.id, "CB-01", &room.ID, true)
+
+	var e exam.Exam
+	h.do("POST", "/api/exams", map[string]any{"name": "Essay", "room_id": room.ID,
+		"settings": map[string]any{"mode": "allowlist", "urls": []string{"exam.school.edu"}}}, &e)
+	for _, to := range []string{exam.Ready, exam.Running} {
+		if code := h.do("POST", "/api/exams/"+itoa(e.ID)+"/transition", map[string]string{"to": to}, nil); code != 200 {
+			t.Fatalf("to %s: %d", to, code)
+		}
+	}
+	cb.next(t, policyIs(e.ID, true))
+	urlsAre := func(want ...string) func(protocol.Command) bool {
+		return func(c protocol.Command) bool {
+			var p protocol.Policy
+			return c.Action == protocol.ActionPolicySet && json.Unmarshal(c.Params, &p) == nil && p.Active &&
+				strings.Join(p.URLs, ",") == strings.Join(want, ",")
+		}
+	}
+
+	// Edit the running exam: the new website list reaches the room at once.
+	if code := h.do("PATCH", "/api/exams/"+itoa(e.ID), map[string]any{"name": "Essay",
+		"settings": map[string]any{"mode": "allowlist", "urls": []string{"exam.school.edu", "accounts.google.com"}}}, nil); code != 200 {
+		t.Fatalf("edit running: %d", code)
+	}
+	cb.next(t, urlsAre("exam.school.edu", "accounts.google.com"))
+
+	// Allow from an alert: appended, pushed, and every matching alert acknowledged.
+	cb2 := h.connectAgent(t, "cb-2", protocol.Capabilities{Processes: true}, true, okReply)
+	h.srv.Devices.Update(ctx, cb2.id, "CB-02", &room.ID, true)
+	for _, agent := range []*fakeAgent{cb, cb2} {
+		agent.send(t, protocol.TypeEvent, protocol.NewEvent(protocol.EventPolicyViolation,
+			protocol.Violation{ExamID: e.ID, Kind: "unlisted_url", Name: "wikipedia.org"}))
+	}
+	var alerts []exam.Alert
+	waitUntil(t, "alerts", func() bool {
+		h.do("GET", "/api/alerts/open", nil, &alerts)
+		return len(alerts) == 2
+	})
+	if alerts[0].ExamName != "Essay" || alerts[0].ExamMode != "allowlist" {
+		t.Fatalf("open alert lacks exam info: %+v", alerts[0])
+	}
+	if code := h.do("POST", "/api/exams/"+itoa(e.ID)+"/allow", map[string]any{"alert_id": alerts[0].ID}, nil); code != 200 {
+		t.Fatalf("allow: %d", code)
+	}
+	cb.next(t, urlsAre("exam.school.edu", "accounts.google.com", "wikipedia.org"))
+	h.do("GET", "/api/alerts/open", nil, &alerts)
+	if len(alerts) != 0 {
+		t.Fatalf("matching alerts still open: %+v", alerts)
+	}
+
+	// Acknowledge with all_matching clears a whole group in one call.
+	for _, agent := range []*fakeAgent{cb, cb2} {
+		agent.send(t, protocol.TypeEvent, protocol.NewEvent(protocol.EventPolicyViolation,
+			protocol.Violation{ExamID: e.ID, Kind: "unlisted_url", Name: "games.io"}))
+	}
+	waitUntil(t, "games alerts", func() bool {
+		h.do("GET", "/api/alerts/open", nil, &alerts)
+		return len(alerts) == 2
+	})
+	if code := h.do("POST", "/api/alerts/"+itoa(alerts[0].ID)+"/ack", map[string]bool{"all_matching": true}, nil); code != 200 {
+		t.Fatalf("ack all: %d", code)
+	}
+	if h.do("GET", "/api/alerts/open", nil, &alerts); len(alerts) != 0 {
+		t.Fatalf("group not cleared: %+v", alerts)
+	}
+	if code := h.do("POST", "/api/exams/"+itoa(e.ID)+"/allow", map[string]any{"alert_id": 9999}, nil); code != http.StatusNotFound {
+		t.Fatalf("unknown alert: %d", code)
+	}
+	entries, _ := h.srv.Audit.List(ctx, audit.Filter{Action: audit.ActionExamUpdated})
+	if len(entries) != 2 || !strings.Contains(entries[1].Detail, "websites +accounts.google.com") || !strings.Contains(entries[0].Detail, "allowed website wikipedia.org") {
+		t.Fatalf("audit: %+v", entries)
+	}
+
+	// Completed exams are read-only.
+	for _, to := range []string{exam.Finishing, exam.Completed} {
+		h.do("POST", "/api/exams/"+itoa(e.ID)+"/transition", map[string]string{"to": to}, nil)
+	}
+	if code := h.do("PATCH", "/api/exams/"+itoa(e.ID), map[string]any{"name": "x"}, nil); code != http.StatusConflict {
+		t.Fatalf("edit completed: %d", code)
 	}
 }

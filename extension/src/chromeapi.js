@@ -40,6 +40,26 @@ export const tabs = {
     chrome.tabs.update(id, { url: chrome.runtime.getURL('blocked.html') + '?host=' + encodeURIComponent(host) }),
 }
 
+/**
+ * Keep-awake (operator toggle): no dimming, screen-off, idle lock or idle
+ * sleep while on. Stored, so a service-worker restart or reboot re-applies
+ * it. A closed lid still sleeps unless Admin policy says otherwise.
+ */
+export const power = {
+  async set(on) {
+    await chrome.storage.local.set({ keep_awake: !!on })
+    if (on) chrome.power.requestKeepAwake('display')
+    else chrome.power.releaseKeepAwake()
+  },
+  async isOn() {
+    const { keep_awake: on } = await chrome.storage.local.get('keep_awake')
+    return !!on
+  },
+  async restore() {
+    if (await power.isOn()) chrome.power.requestKeepAwake('display')
+  },
+}
+
 /** Site blocking: replaces every dynamic rule with `rules` ([] clears them). */
 export const web = {
   blockedUrl: () => chrome.runtime.getURL('blocked.html'),

@@ -3,7 +3,7 @@ import { api } from '../api'
 import { live, useLive } from '../live'
 import { byName, formatAgo, osLabel } from '../format'
 import type { Device, Room } from '../types'
-import { Confirm, DeviceForm, Empty, LockBadge, Meter, Modal, StatusBadge, ViolationBadge } from '../components/ui'
+import { Confirm, DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, ViolationBadge } from '../components/ui'
 import { BulkBar } from '../components/BulkBar'
 import { ActionDialog, type ActionDef } from '../actions'
 import { SendFileDialog } from '../components/files'
@@ -261,7 +261,7 @@ function DeviceRow({ device: d, selected, onSelect }: { device: Device; selected
       </span>
       <span class="badges">
         <StatusBadge device={d} />
-        <LockBadge device={d} />
+        <LockBadge device={d} /> <AwakeBadge device={d} />
         <ViolationBadge device={d} />
       </span>
       {d.online && t ? (

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks'
 import { useLive } from '../live'
 import { byName } from '../format'
 import { STALE_MS, useScreens } from '../screen'
-import { Empty, Freshness, LockBadge } from '../components/ui'
+import { Empty, Freshness, LockBadge, AwakeBadge } from '../components/ui'
 import type { Device } from '../types'
 
 const SIZES = [4, 9, 16, 25]
@@ -117,7 +117,7 @@ function Wall({ devices, watch, columns }: { devices: Device[]; watch: Device[];
             <div class="wall-label">
               <span class={`dot dot-${d.status}`} />
               <span class="wall-name">{d.name}</span>
-              <LockBadge device={d} />
+              <LockBadge device={d} /> <AwakeBadge device={d} />
               {d.telemetry?.user && <span class="muted small">{d.telemetry.user}</span>}
             </div>
           </a>

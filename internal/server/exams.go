@@ -44,7 +44,8 @@ func (s *Server) examError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, exam.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, exam.ErrBadTransition), errors.Is(err, exam.ErrNotEditable), errors.Is(err, exam.ErrConflict):
+	case errors.Is(err, exam.ErrBadTransition), errors.Is(err, exam.ErrNotEditable), errors.Is(err, exam.ErrConflict),
+		errors.Is(err, exam.ErrNotAllowList):
 		writeError(w, http.StatusConflict, err.Error())
 	default:
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -100,6 +101,10 @@ func (s *Server) handleGetExam(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, e)
 }
 
+// handleUpdateExam edits an exam. In Preparing everything can change. Once
+// active (Ready, Running, Finishing) only the name and the rules (mode, apps,
+// websites) can, and the new policy goes to the room at once, so a forgotten
+// site or app can be allowed without stopping the exam.
 func (s *Server) handleUpdateExam(w http.ResponseWriter, r *http.Request) {
 	id, err := pathInt(r, "id")
 	if err != nil {
@@ -110,14 +115,117 @@ func (s *Server) handleUpdateExam(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	e, err := s.Exams.Update(r.Context(), id, req.Name, req.RoomID, req.Settings)
+	ctx := r.Context()
+	user := userFrom(ctx).Username
+	cur, err := s.Exams.Get(ctx, id)
 	if err != nil {
 		s.examError(w, err)
 		return
 	}
-	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionExamUpdated, e.Name, "", "")
+	if !exam.IsActive(cur.Status) {
+		e, err := s.Exams.Update(ctx, id, req.Name, req.RoomID, req.Settings)
+		if err != nil {
+			s.examError(w, err)
+			return
+		}
+		s.Audit.Record(ctx, user, audit.ActionExamUpdated, e.Name, "", "")
+		s.browsers.broadcast("exams.changed", nil)
+		writeJSON(w, http.StatusOK, e)
+		return
+	}
+
+	before, e, err := s.Exams.UpdateRules(ctx, id, req.Name, req.Settings)
+	if err != nil {
+		s.examError(w, err)
+		return
+	}
+	pushed := s.pushPolicy(ctx, s.roomDevices(ctx, e.RoomID), e.Policy())
+	detail := fmt.Sprintf("rules changed while %s: %s; policy sent to %d online devices", e.Status, rulesDiff(before.Settings, e.Settings), pushed)
+	s.Audit.Record(ctx, user, audit.ActionExamUpdated, e.Name, detail, "")
 	s.browsers.broadcast("exams.changed", nil)
 	writeJSON(w, http.StatusOK, e)
+}
+
+// handleAllowFromAlert adds what an alert reported (an unlisted app or
+// website) to the running allow-list exam, pushes the policy, and
+// acknowledges the alert.
+func (s *Server) handleAllowFromAlert(w http.ResponseWriter, r *http.Request) {
+	id, err := pathInt(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid exam id")
+		return
+	}
+	var req struct {
+		AlertID int64 `json:"alert_id"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	user := userFrom(ctx).Username
+	a, err := s.Exams.Alert(ctx, req.AlertID)
+	if err != nil || a.ExamID != id {
+		writeError(w, http.StatusNotFound, "alert not found in this exam")
+		return
+	}
+	e, err := s.Exams.AllowItem(ctx, id, a.Kind, a.Name)
+	if err != nil {
+		s.examError(w, err)
+		return
+	}
+	pushed := s.pushPolicy(ctx, s.roomDevices(ctx, e.RoomID), e.Policy())
+	what := "website"
+	if a.Kind == "unlisted_app" {
+		what = "app"
+	}
+	s.Audit.Record(ctx, user, audit.ActionExamUpdated, e.Name,
+		fmt.Sprintf("allowed %s %s from an alert on %s; policy sent to %d online devices", what, a.Name, a.DeviceName, pushed), "")
+	// The decision covers every device that hit the same app or site.
+	acked, _ := s.Exams.AcknowledgeMatching(ctx, id, a.Kind, a.Name, user)
+	for _, x := range acked {
+		s.browsers.broadcast("alert.updated", x)
+	}
+	s.browsers.broadcast("exams.changed", nil)
+	writeJSON(w, http.StatusOK, e)
+}
+
+// rulesDiff describes rule changes for the audit log, e.g.
+// "websites +accounts.google.com -x.com".
+func rulesDiff(a, b exam.Settings) string {
+	var parts []string
+	if a.Mode != b.Mode {
+		parts = append(parts, "mode "+a.Mode+" → "+b.Mode)
+	}
+	list := func(label string, old, cur []string) {
+		in := func(list []string, v string) bool {
+			for _, x := range list {
+				if strings.EqualFold(x, v) {
+					return true
+				}
+			}
+			return false
+		}
+		var d []string
+		for _, v := range cur {
+			if !in(old, v) {
+				d = append(d, "+"+v)
+			}
+		}
+		for _, v := range old {
+			if !in(cur, v) {
+				d = append(d, "-"+v)
+			}
+		}
+		if len(d) > 0 {
+			parts = append(parts, label+" "+strings.Join(d, " "))
+		}
+	}
+	list("apps", a.Apps, b.Apps)
+	list("websites", a.URLs, b.URLs)
+	if len(parts) == 0 {
+		return "no rule changes"
+	}
+	return strings.Join(parts, "; ")
 }
 
 func (s *Server) handleDeleteExam(w http.ResponseWriter, r *http.Request) {
@@ -320,6 +428,7 @@ func (s *Server) handlePolicyViolation(deviceID string, v protocol.Violation) {
 		s.Log.Error("store alert", "err", err)
 		return
 	}
+	a.ExamName, a.ExamMode = e.Name, e.Settings.Mode // for the console-wide alert center
 	s.browsers.broadcast("alert.new", a)
 }
 
@@ -337,21 +446,62 @@ func (s *Server) handleExamAlerts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// handleAckAlert acknowledges an alert ("seen, keep it blocked"). With
+// {"all_matching": true} it acknowledges every open alert of the same exam,
+// kind and name, so one decision covers a whole room.
 func (s *Server) handleAckAlert(w http.ResponseWriter, r *http.Request) {
 	id, err := pathInt(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid alert id")
 		return
 	}
-	user := userFrom(r.Context()).Username
-	a, err := s.Exams.Acknowledge(r.Context(), id, user)
-	if err != nil {
+	var req struct {
+		AllMatching bool `json:"all_matching"`
+	}
+	if r.ContentLength > 0 && !decodeJSON(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	user := userFrom(ctx).Username
+	a, err := s.Exams.Alert(ctx, id)
+	if err != nil || a.AcknowledgedBy != "" {
 		writeError(w, http.StatusNotFound, "alert not found or already acknowledged")
 		return
 	}
-	s.Audit.Record(r.Context(), user, audit.ActionAlertAck, a.DeviceName, a.Kind+": "+a.Name, "")
-	s.browsers.broadcast("alert.updated", a)
-	writeJSON(w, http.StatusOK, a)
+	var acked []exam.Alert
+	if req.AllMatching {
+		acked, err = s.Exams.AcknowledgeMatching(ctx, a.ExamID, a.Kind, a.Name, user)
+	} else {
+		var one exam.Alert
+		if one, err = s.Exams.Acknowledge(ctx, id, user); err == nil {
+			acked = []exam.Alert{one}
+		}
+	}
+	if err != nil || len(acked) == 0 {
+		writeError(w, http.StatusNotFound, "alert not found or already acknowledged")
+		return
+	}
+	detail := a.Kind + ": " + a.Name
+	target := a.DeviceName
+	if len(acked) > 1 {
+		target = fmt.Sprintf("%d devices", len(acked))
+	}
+	s.Audit.Record(ctx, user, audit.ActionAlertAck, target, detail, "")
+	for _, x := range acked {
+		s.browsers.broadcast("alert.updated", x)
+	}
+	writeJSON(w, http.StatusOK, acked[0])
+}
+
+// handleOpenAlerts lists open alerts of running exams for the console-wide
+// alert center (loaded at sign-in and after a reconnect).
+func (s *Server) handleOpenAlerts(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Exams.OpenAlerts(r.Context(), 0)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 // Readiness is one device's checklist before and during an exam.

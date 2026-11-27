@@ -82,6 +82,16 @@ func RunSessionHelper(in io.Reader, out io.Writer, d platform.Desktop, user stri
 		case helperipc.TRemoteEnd:
 			d.Banner("")
 
+		case helperipc.TKeepAwake:
+			var p protocol.KeepAwakeParams
+			if f.Decode(&p) == nil {
+				if sa, ok := d.(platform.ScreenAwake); ok {
+					if err := sa.SetAwake(p.On); err != nil {
+						w.JSON(helperipc.TLog, helperipc.LogLine{Level: "warn", Msg: "keep-awake: " + err.Error()})
+					}
+				}
+			}
+
 		default:
 			w.JSON(helperipc.TLog, helperipc.LogLine{Level: "debug", Msg: "unhandled message " + f.Type})
 		}

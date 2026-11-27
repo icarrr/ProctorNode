@@ -103,9 +103,9 @@ export function ExamDetail({ id }: { id: number }) {
               Screen Wall
             </button>
           )}
-          {exam.status === 'preparing' && (
-            <button class="btn" onClick={() => setEditing(true)}>
-              Edit
+          {exam.status !== 'completed' && (
+            <button class="btn" onClick={() => setEditing(true)} title={exam.status === 'preparing' ? '' : 'Change the name, apps and websites; applies to the room at once'}>
+              {exam.status === 'preparing' ? 'Edit' : 'Edit rules'}
             </button>
           )}
           {(exam.status === 'preparing' || exam.status === 'completed') && (
@@ -134,7 +134,7 @@ export function ExamDetail({ id }: { id: number }) {
       {notes.length > 0 && <p class="hint">Done: {notes.join(' · ')}</p>}
 
       {exam.status !== 'preparing' && exam.status !== 'completed' && <ReadinessTable exam={exam} />}
-      {exam.status !== 'preparing' && <AlertFeed exam={exam} />}
+      {exam.status !== 'preparing' && <AlertFeed exam={exam} onExamChange={setExam} />}
 
       {confirming && (
         <Confirm
@@ -150,9 +150,10 @@ export function ExamDetail({ id }: { id: number }) {
         />
       )}
       {editing && (
-        <Modal title={`Edit ${exam.name}`} onClose={() => setEditing(false)} wide>
+        <Modal title={exam.status === 'preparing' ? `Edit ${exam.name}` : `Edit rules — ${exam.name}`} onClose={() => setEditing(false)} wide>
           <ExamForm
             exam={exam}
+            locked={exam.status !== 'preparing'}
             onCancel={() => setEditing(false)}
             onSave={async (body) => {
               setExam(await api.updateExam(exam.id, body))
@@ -262,8 +263,12 @@ function ReadinessTable({ exam }: { exam: Exam }) {
 }
 
 /** Live alerts for this exam (PRD §15). */
-function AlertFeed({ exam }: { exam: Exam }) {
+function AlertFeed({ exam, onExamChange }: { exam: Exam; onExamChange: (e: Exam) => void }) {
   const [alerts, setAlerts] = useState<Alert[] | null>(null)
+  const [note, setNote] = useState('')
+  // An unlisted app or site in a running allow-list exam can be allowed in one click.
+  const canAllow = (a: Alert) =>
+    !a.acknowledged_by && exam.status !== 'completed' && exam.settings.mode === 'allowlist' && (a.kind === 'unlisted_app' || a.kind === 'unlisted_url')
   useEffect(() => {
     api.alerts(exam.id).then(setAlerts)
     const offNew = live.on('alert.new', (a: Alert) => a.exam_id === exam.id && setAlerts((l) => [a, ...(l ?? [])]))
@@ -282,6 +287,7 @@ function AlertFeed({ exam }: { exam: Exam }) {
         <h2>Alerts</h2>
         <span class={open ? 'error-inline' : 'muted'}>{open} open</span>
       </header>
+      {note && <p class="hint">{note}</p>}
       {alerts.length === 0 ? (
         <p class="muted">{exam.status === 'running' ? 'No policy violations so far.' : 'Alerts appear while the exam is running.'}</p>
       ) : (
@@ -310,9 +316,27 @@ function AlertFeed({ exam }: { exam: Exam }) {
                   {a.acknowledged_by ? (
                     <span class="small">✓ {a.acknowledged_by}</span>
                   ) : (
-                    <button class="btn btn-small" onClick={() => api.ackAlert(a.id)}>
-                      Acknowledge
-                    </button>
+                    <div class="actions">
+                      {canAllow(a) && (
+                        <button
+                          class="btn btn-small btn-primary"
+                          title={`Add ${a.name} to the allowed ${a.kind === 'unlisted_app' ? 'apps' : 'websites'} for the whole room`}
+                          onClick={async () => {
+                            try {
+                              onExamChange(await api.allowFromAlert(exam.id, a.id))
+                              setNote(`Added ${a.name} to the allowed ${a.kind === 'unlisted_app' ? 'apps' : 'websites'}.`)
+                            } catch (err) {
+                              setNote((err as Error).message)
+                            }
+                          }}
+                        >
+                          Allow
+                        </button>
+                      )}
+                      <button class="btn btn-small" onClick={() => api.ackAlert(a.id)}>
+                        Acknowledge
+                      </button>
+                    </div>
                   )}
                 </td>
               </tr>
