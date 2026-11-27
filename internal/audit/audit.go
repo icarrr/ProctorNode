@@ -37,6 +37,8 @@ const (
 	ActionUnlockDevice     = "UNLOCK_DEVICE"
 	ActionKeepAwakeOn      = "KEEP_AWAKE_ON"
 	ActionKeepAwakeOff     = "KEEP_AWAKE_OFF"
+	ActionUpdateAgent      = "UPDATE_AGENT"
+	ActionAgentUpdateFail  = "AGENT_UPDATE_FAILED"
 	ActionRemoteStart      = "REMOTE_SESSION_STARTED"
 	ActionRemoteEnd        = "REMOTE_SESSION_ENDED"
 	ActionExamCreated      = "EXAM_CREATED"

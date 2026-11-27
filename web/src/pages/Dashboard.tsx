@@ -3,7 +3,7 @@ import { api } from '../api'
 import { live, useLive } from '../live'
 import { byName, formatAgo, osLabel } from '../format'
 import type { Device, Room } from '../types'
-import { Confirm, DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, ViolationBadge } from '../components/ui'
+import { Confirm, DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, UpdateBadge, ViolationBadge } from '../components/ui'
 import { BulkBar } from '../components/BulkBar'
 import { ActionDialog, type ActionDef } from '../actions'
 import { SendFileDialog } from '../components/files'
@@ -62,6 +62,7 @@ export function Dashboard() {
       (roomFilter === 'all' || String(d.room_id ?? 'none') === roomFilter),
   )
   const groups = groupByRoom(visible, rooms)
+  const outdated = visible.filter((d) => d.update_available)
   // Drop selections of devices that were removed or unapproved meanwhile.
   const selectedDevices = approved.filter((d) => selected.has(d.id))
 
@@ -127,6 +128,15 @@ export function Dashboard() {
           ))}
           <option value="none">Unassigned</option>
         </select>
+        {outdated.length > 0 && (
+          <button
+            class="btn"
+            title="Select every device whose agent differs from the build on this console"
+            onClick={() => setSelected(new Set(outdated.map((d) => d.id)))}
+          >
+            Select outdated ({outdated.length})
+          </button>
+        )}
       </section>
 
       {!loaded ? (
@@ -262,7 +272,7 @@ function DeviceRow({ device: d, selected, onSelect }: { device: Device; selected
       <span class="badges">
         <StatusBadge device={d} />
         <LockBadge device={d} /> <AwakeBadge device={d} />
-        <ViolationBadge device={d} />
+        <ViolationBadge device={d} /> <UpdateBadge device={d} />
       </span>
       {d.online && t ? (
         <span class="device-meters">

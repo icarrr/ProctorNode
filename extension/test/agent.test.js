@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Agent } from '../src/agent.js'
-import { b64url, buildBlockRules, cleanName, frameHeader } from '../src/protocol.js'
+import { AGENT_VERSION, Agent } from '../src/agent.js'
+import { b64url, buildBlockRules, cleanName, frameHeader, versionNewer } from '../src/protocol.js'
 
 class FakeWS {
   static last = null
@@ -382,4 +382,114 @@ test('keep-awake command holds the request and telemetry reports it', async () =
   assert.equal((await agent.telemetry()).awake, true)
   await ws.receive({ type: 'command', id: 'k2', payload: { action: 'power.keep_awake', params: { on: false } } })
   assert.equal(deps.power.on, false)
+})
+
+// Assisted self-update ---------------------------------------------------------
+
+function fakeUpdater(disk) {
+  return {
+    disk,
+    opened: [],
+    closed: 0,
+    reloads: 0,
+    async diskVersion() {
+      return this.disk
+    },
+    reload() {
+      this.reloads++
+    },
+    async openPage(url) {
+      this.opened.push(url)
+    },
+    async closePage() {
+      this.closed++
+    },
+  }
+}
+
+test('AGENT_VERSION matches manifest.json', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8'))
+  assert.equal(AGENT_VERSION, manifest.version)
+})
+
+test('versionNewer compares dotted numbers', () => {
+  assert.equal(versionNewer('0.10.0', '0.9.1'), true)
+  assert.equal(versionNewer('0.4.0', '0.4'), false)
+  assert.equal(versionNewer('1.0', '0.99.99'), true)
+  assert.equal(versionNewer('', '0.1'), false)
+})
+
+test('agent.update opens the update page once; same version is up to date', async () => {
+  const { deps, local } = makeDeps()
+  deps.storage.managed = async () => ({ server_url: 'http://192.168.1.10:8080' })
+  deps.updater = fakeUpdater(AGENT_VERSION)
+  const { ws } = await connected(deps)
+
+  await ws.receive({ type: 'command', id: 'u1', payload: { action: 'agent.update', params: { version: '9.0.0' } } })
+  assert.equal(ws.sent.find((m) => m.id === 'u1').payload.ok, true)
+  assert.deepEqual(deps.updater.opened, ['update.html?v=9.0.0'])
+  assert.equal(local.update_pending, '9.0.0')
+
+  await ws.receive({ type: 'command', id: 'u2', payload: { action: 'agent.update', params: { version: AGENT_VERSION } } })
+  assert.deepEqual(ws.sent.find((m) => m.id === 'u2').payload.data, { up_to_date: true })
+  assert.equal(deps.updater.opened.length, 1)
+
+  await ws.receive({ type: 'command', id: 'u3', payload: { action: 'agent.update', params: { version: '1; rm' } } })
+  assert.equal(ws.sent.find((m) => m.id === 'u3').payload.code, 'bad_request')
+
+  const hello = ws.sent.find((m) => m.type === 'hello')
+  assert.equal(hello.payload.capabilities.self_update, true)
+})
+
+test('checkUpdate reloads only for a newer version on disk, never during a running exam', async () => {
+  const { deps, local } = makeDeps()
+  deps.updater = fakeUpdater(AGENT_VERSION)
+  const a = new Agent(deps)
+
+  await a.checkUpdate()
+  assert.equal(deps.updater.reloads, 0, 'same version on disk')
+
+  deps.updater.disk = '0.0.1'
+  await a.checkUpdate()
+  assert.equal(deps.updater.reloads, 0, 'older version on disk')
+
+  deps.updater.disk = '99.0.0'
+  local.policy = { exam_id: 3, active: true, mode: 'blocklist', urls: [] }
+  await a.checkUpdate()
+  assert.equal(deps.updater.reloads, 0, 'exam running')
+
+  local.policy = { exam_id: 3, active: false }
+  await a.checkUpdate()
+  assert.equal(deps.updater.reloads, 1)
+
+  // A failing disk read (packed or managed install) is ignored.
+  deps.updater.diskVersion = async () => {
+    throw new Error('no')
+  }
+  await a.checkUpdate()
+  assert.equal(deps.updater.reloads, 1)
+})
+
+test('after the reload, the pending update is cleared and the page closed', async () => {
+  const { deps, local } = makeDeps()
+  deps.updater = fakeUpdater(AGENT_VERSION)
+  const a = new Agent(deps)
+
+  local.update_pending = '99.0.0' // still waiting for the files
+  await a.checkUpdate()
+  assert.equal(deps.updater.closed, 0)
+  assert.equal(local.update_pending, '99.0.0')
+
+  local.update_pending = AGENT_VERSION // now running the requested version
+  await a.checkUpdate()
+  assert.equal(deps.updater.closed, 1)
+  assert.equal(local.update_pending, undefined)
+})
+
+test('agent.update without an updater is unsupported', async () => {
+  const { deps } = makeDeps()
+  const { ws } = await connected(deps)
+  await ws.receive({ type: 'command', id: 'u1', payload: { action: 'agent.update', params: { version: '9.0.0' } } })
+  assert.equal(ws.sent.find((m) => m.id === 'u1').payload.code, 'unsupported')
 })

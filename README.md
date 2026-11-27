@@ -34,7 +34,9 @@ The basic workflow:
     A closed laptop lid still sleeps; set that in the power plan or, for Chromebooks, with the Google
     Admin policy *Lid close action*;
   - a live process list;
-  - file distribution with progress per device.
+  - file distribution with progress per device;
+  - **Update agent**: push a new agent build to one device, a selection or every outdated one
+    (see [Updating agents](#updating-agents)).
 
   Lock and file transfers are kept as pending work: an offline device locks or receives the
   file when it reconnects, and a locked room stays locked through reboots.
@@ -215,6 +217,32 @@ add `--data-dir DIR` if the console uses one.
    load it with Developer mode → Load unpacked. No Google Admin is needed. Chromebooks use plain HTTP;
    see [`extension/README.md`](extension/README.md) for the trade-offs and the Google Admin route.
 5. Approve each device under **New devices waiting for approval**, and give it a name and room.
+
+### Updating agents
+
+Agents update themselves from the console, so a new release doesn't need a visit to every PC.
+
+1. Build the release (`make dist`) and put the new `proctornode-agent-*` binaries next to the console,
+   replacing the old ones (the same files the setup line installs).
+2. Devices whose agent differs from those builds show **Update available**. On the Dashboard,
+   **Select outdated** selects them all, then **Update agent** in the selection bar sends the update.
+   It's also under a device's **Actions** tab.
+3. Each agent downloads the build for its OS and CPU from the console, checks the SHA-256, test-runs
+   it, swaps its own binary and restarts. It's offline for about 5–10 s, and the lock, keep-awake and exam
+   policy are re-applied afterwards. If any check fails, the agent keeps running the old version and
+   the failure is written to the audit log (`AGENT_UPDATE_FAILED`).
+
+Notes:
+- Rooms with a **running or finishing exam are skipped**. Update before or after the exam.
+- Agents installed before this feature can't update themselves (they show "agent too old"). Re-run the
+  setup line on those PCs **once**; every later update comes from the console.
+- **Chromebooks** (unpacked extension): **Update agent** opens an update page on each Chromebook, where someone
+  clicks **Update now**. The first time, they also pick the `proctornode-agent` folder the agent was installed
+  from and click **Allow**. The agent then writes its new files itself and restarts, keeping its approval. If Chrome
+  remembers the permission, later updates need no click at all. Never use **Remove** in `chrome://extensions`:
+  that wipes the device identity and the Chromebook needs approving again. Chromebooks on an extension older than
+  0.5.0 need the new version copied over their folder by hand once. Details are in
+  [`extension/README.md`](extension/README.md#updating).
 
 ### Running an exam
 

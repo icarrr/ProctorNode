@@ -12,6 +12,7 @@ export interface Capabilities {
   input: boolean
   clipboard: boolean
   keep_awake?: boolean
+  self_update?: boolean
 }
 
 export interface Telemetry {
@@ -38,6 +39,8 @@ export interface Device {
   arch: string
   agent_type: string
   agent_version: string
+  /** The console holds a different agent build for this device's platform. */
+  update_available: boolean
   ip: string
   capabilities: Capabilities
   approved: boolean

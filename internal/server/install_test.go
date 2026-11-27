@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -140,6 +141,17 @@ func TestChromebookSetupOverPlainHTTP(t *testing.T) {
 		t.Fatalf("setup page: %d %s", resp.StatusCode, page)
 	}
 
+	if strings.Contains(string(page), "Update the ProctorNode agent") {
+		t.Error("setup page shows update steps without ?update")
+	}
+	// Update mode (opened by the extension for "Update agent"); junk versions fall back to setup.
+	if _, up := get("/chromebook?update=0.4.1"); !strings.Contains(string(up), "Update the ProctorNode agent") || !strings.Contains(string(up), "0.4.1") {
+		t.Errorf("update page: %s", up)
+	}
+	if _, up := get("/chromebook?update=%3Cscript%3E"); strings.Contains(string(up), "Update the ProctorNode agent") {
+		t.Error("invalid version accepted")
+	}
+
 	if !strings.Contains(string(page), `href="/brand/obsidian-tokens.css"`) {
 		t.Errorf("setup page lacks the shared theme")
 	}
@@ -173,6 +185,24 @@ func TestChromebookSetupOverPlainHTTP(t *testing.T) {
 	}
 	if cfg := files["proctornode-agent/config.json"]; !strings.Contains(cfg, `"server_url": "`+plain.URL+`"`) {
 		t.Errorf("config.json = %q, want server_url %s", cfg, plain.URL)
+	}
+
+	// The same files as one JSON document, for the extension's one-click update page.
+	resp, body = get("/install/chromebook.json")
+	if resp.StatusCode != 200 {
+		t.Fatalf("json: %d %s", resp.StatusCode, body)
+	}
+	var bundle chromebookUpdate
+	if err := json.Unmarshal(body, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range files {
+		if got := string(bundle.Files[strings.TrimPrefix(name, "proctornode-agent/")]); got != content {
+			t.Errorf("json %s = %q, zip has %q", name, got, content)
+		}
+	}
+	if len(bundle.Files) != len(files) {
+		t.Errorf("json has %d files, zip %d", len(bundle.Files), len(files))
 	}
 
 	// Agents register over plain HTTP, also from a chrome-extension:// origin.

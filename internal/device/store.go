@@ -39,6 +39,7 @@ type Device struct {
 	Arch         string                `json:"arch"`
 	AgentType    string                `json:"agent_type"`
 	AgentVersion string                `json:"agent_version"`
+	AgentSHA256  string                `json:"-"` // running binary, compared with the console's builds
 	IP           string                `json:"ip"`
 	Capabilities protocol.Capabilities `json:"capabilities"`
 	Approved     bool                  `json:"approved"`
@@ -54,6 +55,9 @@ type Device struct {
 	Status      Status              `json:"status"`
 	Telemetry   *protocol.Telemetry `json:"telemetry"`
 	ClockSkewMs *int64              `json:"clock_skew_ms"` // agent clock minus console clock
+	// UpdateAvailable: the console holds a different agent build for this
+	// device's platform (filled by the server, which knows the builds).
+	UpdateAvailable bool `json:"update_available"`
 }
 
 // Room groups devices.
@@ -84,13 +88,13 @@ type Store struct {
 func NewStore(db *sql.DB) *Store { return &Store{DB: db, Now: time.Now} }
 
 const deviceCols = `id, name, hostname, os, os_version, arch, agent_type, agent_version, ip,
-	capabilities, approved, room_id, last_seen, created_at, lock_desired, lock_message, keep_awake`
+	capabilities, approved, room_id, last_seen, created_at, lock_desired, lock_message, keep_awake, agent_sha256`
 
 func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 	var d Device
 	var caps string
 	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.OS, &d.OSVersion, &d.Arch, &d.AgentType,
-		&d.AgentVersion, &d.IP, &caps, &d.Approved, &d.RoomID, &d.LastSeen, &d.CreatedAt, &d.LockDesired, &d.LockMessage, &d.KeepAwake)
+		&d.AgentVersion, &d.IP, &caps, &d.Approved, &d.RoomID, &d.LastSeen, &d.CreatedAt, &d.LockDesired, &d.LockMessage, &d.KeepAwake, &d.AgentSHA256)
 	if err != nil {
 		return d, err
 	}
@@ -182,9 +186,10 @@ func (s *Store) UpdateFromHello(ctx context.Context, id string, h protocol.Hello
 	caps, _ := json.Marshal(h.Capabilities)
 	_, err := s.DB.ExecContext(ctx, `
 		UPDATE devices SET hostname = ?, os = ?, os_version = ?, arch = ?, agent_type = ?, agent_version = ?,
-			ip = ?, capabilities = ?, last_seen = ?
+			agent_sha256 = ?, ip = ?, capabilities = ?, last_seen = ?
 		WHERE id = ?`,
-		h.Hostname, h.OS, h.OSVersion, h.Arch, h.AgentType, h.AgentVersion, ip, string(caps), s.Now().Unix(), id)
+		h.Hostname, h.OS, h.OSVersion, h.Arch, h.AgentType, h.AgentVersion, strings.ToLower(h.BinarySHA256),
+		ip, string(caps), s.Now().Unix(), id)
 	return err
 }
 

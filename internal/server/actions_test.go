@@ -93,6 +93,12 @@ func (fa *fakeAgent) send(t *testing.T, typ string, v any) {
 
 func (h *harness) connectAgent(t *testing.T, machineID string, caps protocol.Capabilities, approve bool, reply func(protocol.Command) *protocol.Result) *fakeAgent {
 	t.Helper()
+	return h.connectAgentHello(t, machineID, protocol.Hello{Hostname: machineID, Capabilities: caps}, approve, reply)
+}
+
+// connectAgentHello is connectAgent with a full Hello (OS, arch, binary hash…).
+func (h *harness) connectAgentHello(t *testing.T, machineID string, hello protocol.Hello, approve bool, reply func(protocol.Command) *protocol.Result) *fakeAgent {
+	t.Helper()
 	ctx := context.Background()
 	id, devToken, err := h.srv.Devices.Register(ctx, device.Registration{MachineID: machineID, Hostname: machineID})
 	if err != nil {
@@ -111,7 +117,7 @@ func (h *harness) connectAgent(t *testing.T, machineID string, caps protocol.Cap
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.CloseNow() })
-	b, _ := protocol.Encode(protocol.TypeHello, "", protocol.Hello{Hostname: machineID, Capabilities: caps})
+	b, _ := protocol.Encode(protocol.TypeHello, "", hello)
 	c.Write(ctx, websocket.MessageText, b)
 
 	fa := &fakeAgent{id: id, token: devToken, conn: c, cmds: make(chan protocol.Command, 64), inputs: make(chan protocol.InputEvent, 64)}

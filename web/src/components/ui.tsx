@@ -49,6 +49,16 @@ export function StatusBadge({ device }: { device: Pick<Device, 'status' | 'appro
   return <span class={`badge badge-${device.status}`}>{label[device.status]}</span>
 }
 
+/** A newer agent build is on the console (Update agent installs it). */
+export function UpdateBadge({ device: d }: { device: Device }) {
+  if (!d.update_available) return null
+  return (
+    <span class="badge badge-pending" title="The console has a different agent build; use Update agent">
+      Update available
+    </span>
+  )
+}
+
 /** "Awake" while the keep-awake request is held; "Awake pending" when asked but not yet held. */
 export function AwakeBadge({ device: d }: { device: Device }) {
   if (d.telemetry?.awake) return <span class="badge badge-awake" title="Sleep and screen dimming are held off">☀ Awake</span>

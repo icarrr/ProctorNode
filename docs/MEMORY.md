@@ -161,6 +161,60 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - Agents too old to support it report the capability as false; the desired state is still stored and applied
   after an update.
 
+## Agent self-update (2026-11-27)
+- **Operator action `update_agent`** (bulk, a room, or a single device) → `agent.update {path, sha256}`. The console
+  names its **own** build `/install/agent/<os>-<arch>` (the files the setup one-liner installs, from `agents_dir`).
+  The agent joins the path with its pinned `ServerURL`, so it never downloads from anywhere else.
+- **Why not reuse Send File** (the user's first idea): Send File only places files. Making it run them would turn it
+  into a general "run any file on every PC" channel, and the operator would have to pick the right binary for each
+  OS and arch by hand.
+- **Agent steps:** ack → download `<exe>.new` → SHA-256 → **smoke test `<new> version`** (catches a wrong-arch or
+  broken build before it takes down the fleet) → swap → `os.Exit(3)`.
+  - **Swap:** Linux renames over the file. Windows renames the running exe to `.old` first; it is deleted on the next
+    start.
+  - **Restart:** comes from the service manager (systemd `Restart=always`, the Windows recovery action
+    `OnFailure=restart`). The desired lock, keep-awake, screen and policy are re-applied as after any restart.
+  - **Failure:** the old binary stays and an `agent.update_failed` event is audited as AGENT_UPDATE_FAILED.
+- **Outdated detection is by hash, not version string:** Hello carries `binary_sha256` (stored in
+  `devices.agent_sha256`, migration 0007). `update_available` = the console has a build for that platform and its
+  hash differs. Dev builds are all named "dev", so version strings can't be trusted.
+- **Exam guard:** devices in a room whose exam is Running or Finishing get `error` and no update. A restart drops the
+  agent for about 5–10 s and restarts the desktop helper. Ready is allowed.
+- **Capability `self_update`** = the same rule as power: the Windows service, or root on Linux; never macOS.
+- **One-time catch:** agents older than this feature lack the command (shown as "agent too old"). Re-run the setup
+  line once per PC.
+- **Not verified on real machines yet:** in particular, check that `os.Exit` from the Windows service triggers the SCM
+  recovery restart.
+- **Chromebooks: one-click update (extension 0.5.0, 2026-11-27).** Full auto-update is impossible on unmanaged
+  Chrome:
+  - an extension can't write its own folder;
+  - MV3 forbids loading code from a server;
+  - Chrome accepts updates and `.crx` files from outside the Web Store only through Google Admin policy.
+
+  How it works:
+  - **Sending:** `update_agent` on a chromeos device sends `agent.update {version}`, the version of the console's
+    embedded `manifest.json`. `update_available` = that version is newer than `agent_version` (dotted compare).
+  - **Update page:** the extension opens its own `update.html`. Its page can write the extension folder through the
+    **File System Access API** once the user picks it (`showDirectoryPicker`, read-write). The handle is kept in
+    IndexedDB (`pn-update`), and the page checks that the folder's manifest name is "ProctorNode Agent".
+  - **Writing:** the page fetches `/install/chromebook.json` (every file in base64 + `config.json`, the same files as
+    the zip via `chromebookFiles`), writes `manifest.json` last, then calls `chrome.runtime.reload()`.
+    - If `queryPermission` is already granted, it runs with no click.
+    - Otherwise it's one click plus Allow (first time: also pick the folder).
+  - **Safety net:** `checkUpdate()` (on start and on the 30 s alarm) reloads if a newer `manifest.json` is on disk.
+    That also covers the manual route (zip + Replace), the fallback link on the page. It skips this while an exam
+    is active, and closes the page after the reload.
+  - **Never Remove + re-add:** that wipes `chrome.storage` (device id/token), so the device comes back as pending.
+  - **Not verified on a real Chromebook yet:**
+    - whether the ChromeOS picker allows the folder under MyFiles/Downloads;
+    - whether Chrome keeps the permission between updates;
+    - whether the disk manifest is read fresh.
+  - 0.4.0 was an intermediate version that only opened the console's manual page and was never deployed.
+  - **Declined (user, 2026-11-27):** a public landing page with an unlisted **Chrome Web Store** listing, the only
+    zero-touch channel on unmanaged Chrome (a public download page alone changes nothing). Reasons: no Google
+    developer account or review, everything stays local, and the console address stays baked into the zip.
+    Don't re-propose unless the constraints change.
+
 ## Remote screen and control (3)
 - Measured on an M-series Mac: 1280×720 keyframe 27 ms (worst-case noise), typical small change
   0.36 ms, 1080p→720p scaling 10.7 ms. Focus at 15 fps is about 20% of one core; expect 2–3× that on

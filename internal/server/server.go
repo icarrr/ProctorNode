@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/icarrr/proctornode/internal/audit"
@@ -56,6 +57,14 @@ type Server struct {
 	registerLimit *auth.Throttle
 	hashes        *agentHashes
 	zips          *zipCache
+	extVersion    *extVersionCache
+}
+
+// extVersionCache holds the built-in Chromebook extension's version, read
+// once from ExtensionFS.
+type extVersionCache struct {
+	once sync.Once
+	v    string
 }
 
 // Info is public metadata about this console.
@@ -86,6 +95,7 @@ func New(s Server) *Server {
 	srv.registerLimit = &auth.Throttle{Max: 10, Window: 5 * time.Minute, Lockout: 5 * time.Minute, Now: time.Now}
 	srv.hashes = &agentHashes{m: map[string]hashEntry{}}
 	srv.zips = &zipCache{m: map[string][]byte{}}
+	srv.extVersion = &extVersionCache{}
 	srv.Registry.OnChange = srv.pushDevice
 	return srv
 }
@@ -117,6 +127,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/agent/transfers/{id}/content", s.handleAgentTransferContent)
 	mux.HandleFunc("GET /install/{file}", s.handleInstallScript) // linux.sh, windows.ps1
 	mux.HandleFunc("GET /install/chromebook.zip", s.handleChromebookZip)
+	mux.HandleFunc("GET /install/chromebook.json", s.handleChromebookJSON)
 	mux.HandleFunc("GET /chromebook", s.handleChromebookPage)
 	mux.HandleFunc("GET /{$}", s.handleLanding) // landing page, or the UI when signed in
 	mux.HandleFunc("GET /brand/", s.handleBrand)

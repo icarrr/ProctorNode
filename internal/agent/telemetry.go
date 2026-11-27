@@ -70,7 +70,7 @@ func readSystemInfo() systemInfo {
 	return si
 }
 
-func (si systemInfo) hello(caps protocol.Capabilities) protocol.Hello {
+func (si systemInfo) hello(caps protocol.Capabilities, binarySum string) protocol.Hello {
 	return protocol.Hello{
 		ProtocolVersion: protocol.Version,
 		AgentVersion:    AgentVersion,
@@ -80,5 +80,6 @@ func (si systemInfo) hello(caps protocol.Capabilities) protocol.Hello {
 		OSVersion:       si.OSVersion,
 		Arch:            si.Arch,
 		Capabilities:    caps,
+		BinarySHA256:    binarySum,
 	}
 }

@@ -282,6 +282,8 @@ func (s *Server) handleAgentEvent(deviceID string, env protocol.Envelope, log *s
 		if json.Unmarshal(ev.Data, &p) == nil {
 			s.handleFileProgress(deviceID, p)
 		}
+	case protocol.EventUpdateFailed:
+		s.onUpdateFailed(deviceID, ev.Data, log)
 	default:
 		log.Debug("unhandled agent event", "kind", ev.Kind)
 	}

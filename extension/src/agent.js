@@ -1,9 +1,10 @@
 import {
   ACTION, CAPABILITIES, CODE, EVENT, PROTOCOL_VERSION, T, b64url, buildBlockRules, cleanName, decode, encode,
-  enforcing, evaluateTabs, fail, frameHeader, ok,
+  enforcing, evaluateTabs, fail, frameHeader, ok, versionNewer,
 } from './protocol.js'
 
-export const AGENT_VERSION = '0.3.0'
+/** Keep in sync with manifest.json (a test checks). */
+export const AGENT_VERSION = '0.5.0'
 
 /** chrome.tabs.captureVisibleTab allows 2 calls per second. */
 const MIN_CAPTURE_MS = 550
@@ -24,6 +25,7 @@ const CAPTURE_ERROR = "Active window can't be captured (an app or a system page 
  *   lock     { set(locked, message), isLocked() }
  *   downloads{ download({url, headers, filename}, onProgress) → Promise }
  *   device   { machineId(), hostname(), osVersion(), arch() }
+ *   updater  { diskVersion(), reload(), openPage(url), closePage() } (optional)
  *   WebSocket, fetch, log, setTimeout, clearTimeout, now() (optional, ms)
  */
 export class Agent {
@@ -341,12 +343,63 @@ export class Agent {
           return ok()
         case ACTION.FILE_FETCH:
           return this.fetchFile(cmd.params || {}, server, id, token)
+        case ACTION.AGENT_UPDATE:
+          return this.requestUpdate(cmd.params || {})
         default:
           return fail(CODE.UNSUPPORTED, `unsupported on ChromeOS: ${cmd.action}`)
       }
     } catch (e) {
       return fail(CODE.ERROR, e.message)
     }
+  }
+
+  /**
+   * "Update agent" from the console. The service worker can't write the
+   * extension folder, so this opens the extension's update page (update.html),
+   * which writes the new files with one click (or none, once permitted).
+   * checkUpdate() is the safety net that reloads when new files are on disk.
+   */
+  async requestUpdate(params) {
+    if (!this.d.updater) return fail(CODE.UNSUPPORTED, 'self-update is not available')
+    const v = String(params.version || '')
+    if (!/^\d+(\.\d+){0,3}$/.test(v)) return fail(CODE.BAD_REQUEST, 'invalid agent.update params')
+    if (!versionNewer(v, AGENT_VERSION)) return ok({ up_to_date: true })
+    await this.d.storage.set({ update_pending: v })
+    await this.d.updater.openPage(`update.html?v=${encodeURIComponent(v)}`)
+    this.d.log(`update to ${v} requested; update page opened`)
+    return ok()
+  }
+
+  /**
+   * Runs on start and on the keep-alive alarm. For an unpacked extension,
+   * manifest.json is read from disk, so a newer version there means new files
+   * were copied in: reload to run them (chrome.storage, and with it the
+   * device's approval, survives a reload). Never during a running exam.
+   * After the reload, closes the update page.
+   */
+  async checkUpdate() {
+    const u = this.d.updater
+    if (!u) return
+    const st = await this.d.storage.get(['update_pending', 'policy'])
+    if (st.update_pending && !versionNewer(st.update_pending, AGENT_VERSION)) {
+      await this.d.storage.remove(['update_pending'])
+      await u.closePage().catch(() => {})
+      this.d.log(`updated to ${AGENT_VERSION}`)
+    }
+    let disk
+    try {
+      disk = await u.diskVersion()
+    } catch {
+      return
+    }
+    if (!versionNewer(disk, AGENT_VERSION)) return
+    if (st.policy?.exam_id && st.policy.active) {
+      if (!this.updateDeferred) this.d.log(`version ${disk} is on disk; reloading after the exam`)
+      this.updateDeferred = true
+      return
+    }
+    this.d.log(`version ${disk} is on disk; reloading`)
+    u.reload()
   }
 
   /** Starts capture, or changes its profile when already running. */

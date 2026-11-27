@@ -42,7 +42,26 @@ const (
 	ActionRemoteEnd      = "remote.end"
 
 	ActionPolicySet = "policy.set" // Policy
+
+	ActionAgentUpdate = "agent.update" // AgentUpdateParams
 )
+
+// AgentUpdateParams asks a native agent to replace its own binary with the
+// build the console serves at Path (joined with the agent's server URL, so
+// the agent only ever downloads from the console it is pinned to).
+//
+// A ChromeOS extension can't replace itself: it gets only Version, opens the
+// console's update page, and reloads once someone has copied in the new files.
+type AgentUpdateParams struct {
+	Path    string `json:"path,omitempty"`    // native: e.g. /install/agent/linux-amd64
+	SHA256  string `json:"sha256,omitempty"`  // native: hex, of the new binary
+	Version string `json:"version,omitempty"` // chromeos: extension version the console hands out
+}
+
+// AgentUpdateFailed reports an update that failed after it was accepted.
+type AgentUpdateFailed struct {
+	Error string `json:"error"`
+}
 
 // Policy modes.
 const (
@@ -132,7 +151,8 @@ type LockResult struct {
 const (
 	EventFileProgress    = "file.progress"
 	EventScreenInfo      = "screen.info"
-	EventPolicyViolation = "policy.violation" // Violation
+	EventPolicyViolation = "policy.violation"    // Violation
+	EventUpdateFailed    = "agent.update_failed" // AgentUpdateFailed
 )
 
 // Event is an unsolicited agent → console notification.
@@ -279,7 +299,8 @@ type Capabilities struct {
 	Screen       bool `json:"screen"`
 	Input        bool `json:"input"`
 	Clipboard    bool `json:"clipboard"`
-	KeepAwake    bool `json:"keep_awake"` // can hold off sleep and screen dimming
+	KeepAwake    bool `json:"keep_awake"`            // can hold off sleep and screen dimming
+	SelfUpdate   bool `json:"self_update,omitempty"` // can replace its own binary (agent.update)
 }
 
 // Hello is sent by the agent right after the WebSocket opens.
@@ -292,6 +313,7 @@ type Hello struct {
 	OSVersion       string       `json:"os_version"` // e.g. "Windows 11 Pro 23H2"
 	Arch            string       `json:"arch"`
 	Capabilities    Capabilities `json:"capabilities"`
+	BinarySHA256    string       `json:"binary_sha256,omitempty"` // of the running executable (native agent)
 }
 
 // Telemetry is the heartbeat payload.

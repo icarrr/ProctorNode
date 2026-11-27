@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -39,11 +40,18 @@ type Agent struct {
 	FindSession  func() (platform.Session, bool, error)              // default platform.ActiveSession
 	StartHelper  func(platform.Session) (platform.HelperProc, error) // default: this binary, session-helper
 	Awake        platform.KeepAwake                                  // default platform.SystemKeepAwake
+	Executable   string                                              // own binary, default os.Executable
+	SmokeTest    func(ctx context.Context, path string) error        // default: run "<path> version"
+	Exit         func(code int)                                      // default os.Exit (after a self-update)
 
 	sys systemInfo
 	dl  *downloader
 	sup *supervisor
 	pm  *policyMonitor
+
+	updating  atomic.Bool // an agent.update is running
+	sumOnce   sync.Once
+	binarySum string // SHA-256 of the running executable
 
 	mu     sync.Mutex
 	conn   *websocket.Conn // current console connection, nil while disconnected
@@ -88,6 +96,7 @@ var errUnauthorized = errors.New("unauthorized")
 // backoff so the service survives console restarts and network loss.
 func (a *Agent) Run(ctx context.Context) error {
 	a.sys = readSystemInfo()
+	a.cleanupUpdate()
 	if a.FilesDir == "" {
 		a.FilesDir = platform.DefaultFilesDir(filepath.Dir(a.Store.Path()))
 	}
@@ -270,7 +279,7 @@ func (a *Agent) connect(ctx context.Context, client *http.Client, st State) erro
 		a.sup.Send(helperipc.TRemoteEnd, nil)
 	}()
 
-	if err := write(ctx, c, protocol.TypeHello, a.sys.hello(a.capabilities()), ""); err != nil {
+	if err := write(ctx, c, protocol.TypeHello, a.sys.hello(a.capabilities(), a.binarySHA256()), ""); err != nil {
 		return err
 	}
 

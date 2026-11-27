@@ -70,7 +70,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	def, ok := operatorActions[req.Action]
 	isLock := req.Action == "lock" || req.Action == "unlock"
 	isAwake := req.Action == "keep_awake" || req.Action == "allow_sleep"
-	if !ok && !isLock && !isAwake {
+	isUpdate := req.Action == "update_agent"
+	if !ok && !isLock && !isAwake && !isUpdate {
 		writeError(w, http.StatusBadRequest, "unknown action "+req.Action)
 		return
 	}
@@ -111,6 +112,9 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			if req.Action == "keep_awake" {
 				def.audit = audit.ActionKeepAwakeOn
 			}
+		case isUpdate:
+			res = s.updateAgent(r.Context(), d)
+			def.audit = audit.ActionUpdateAgent
 		default:
 			res = s.runOnDevice(r.Context(), d, def)
 		}

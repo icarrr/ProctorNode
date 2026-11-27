@@ -214,6 +214,16 @@ func (a *Agent) dispatch(ctx context.Context, cmd protocol.Command) protocol.Res
 			return protocol.ResultError(protocol.CodeError, err)
 		}
 		return protocol.ResultOK(map[string]bool{"queued": queued})
+
+	case protocol.ActionAgentUpdate:
+		if !caps.SelfUpdate {
+			return protocol.ResultError(protocol.CodeUnsupported, platform.ErrUnsupported)
+		}
+		var p protocol.AgentUpdateParams
+		if err := json.Unmarshal(cmd.Params, &p); err != nil {
+			return protocol.ResultError(protocol.CodeBadRequest, errors.New("invalid agent.update params"))
+		}
+		return a.startUpdate(p)
 	}
 	return protocol.ResultError(protocol.CodeUnsupported, fmt.Errorf("unknown action %q", cmd.Action))
 }

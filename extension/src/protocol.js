@@ -20,6 +20,7 @@ export const ACTION = {
   SCREEN_STOP: 'screen.stop',
   SCREEN_KEYFRAME: 'screen.keyframe',
   KEEP_AWAKE: 'power.keep_awake',
+  AGENT_UPDATE: 'agent.update',
 }
 
 export const CODE = { UNSUPPORTED: 'unsupported', BAD_REQUEST: 'bad_request', ERROR: 'error' }
@@ -137,6 +138,19 @@ export const CAPABILITIES = {
   input: false,
   clipboard: false,
   keep_awake: true, // chrome.power.requestKeepAwake('display')
+  self_update: true, // assisted: opens the update page, reloads when new files are on disk
+}
+
+/** Dotted version compare: is a newer than b ("0.10.0" > "0.9.1")? Missing parts count as 0. */
+export function versionNewer(a, b) {
+  const pa = String(a || '').split('.')
+  const pb = String(b || '').split('.')
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = parseInt(pa[i], 10) || 0
+    const y = parseInt(pb[i], 10) || 0
+    if (x !== y) return x > y
+  }
+  return false
 }
 
 export function encode(type, payload, id) {

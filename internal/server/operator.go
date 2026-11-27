@@ -87,6 +87,7 @@ func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) annotated(d device.Device) device.Device {
 	s.Registry.Annotate(&d)
+	d.UpdateAvailable = s.updateAvailable(d)
 	return d
 }
 
@@ -97,7 +98,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range list {
-		s.Registry.Annotate(&list[i])
+		list[i] = s.annotated(list[i])
 	}
 	writeJSON(w, http.StatusOK, list)
 }

@@ -29,6 +29,9 @@ func Capabilities() protocol.Capabilities {
 		Screen:       remoteSupported(),
 		Input:        remoteSupported(),
 		KeepAwake:    keepAwakeSupported(),
+		// Replacing the binary needs the same privilege as power actions:
+		// the Windows service (SYSTEM) or root on Linux. Never a dev Mac.
+		SelfUpdate: powerSupported(),
 	}
 }
 

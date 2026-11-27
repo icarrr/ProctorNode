@@ -3,7 +3,7 @@ import { api } from '../api'
 import { live, useLive } from '../live'
 import { formatAgo, formatTime, formatUptime, osLabel } from '../format'
 import type { Capabilities } from '../types'
-import { Confirm, DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge } from '../components/ui'
+import { Confirm, DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, UpdateBadge } from '../components/ui'
 import { ActionsTab, ProcessesTab } from './DeviceTabs'
 import { TransferList } from '../components/files'
 import { ScreenTab } from './ScreenTab'
@@ -124,7 +124,7 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
             <dd class="mono">{d.ip || '–'}</dd>
             <dt>Agent</dt>
             <dd>
-              {d.agent_type} {d.agent_version}
+              {d.agent_type} {d.agent_version} <UpdateBadge device={d} />
             </dd>
             <dt>Registered</dt>
             <dd>{formatTime(d.created_at)}</dd>

@@ -27,7 +27,7 @@ func TestEmbedHasManifestFiles(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{m.Background.ServiceWorker, m.Storage.ManagedSchema, "lock.html", "lock.js", "blocked.js"}
+	want := []string{m.Background.ServiceWorker, m.Storage.ManagedSchema, "lock.html", "lock.js", "blocked.js", "update.html", "update.js", "src/selfupdate.js"}
 	for _, w := range m.WebAccessible {
 		want = append(want, w.Resources...)
 	}

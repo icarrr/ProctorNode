@@ -28,6 +28,38 @@ export const storage = {
   remove: (keys) => chrome.storage.local.remove(keys),
 }
 
+/**
+ * Assisted self-update for an unpacked extension. Its files are read from the
+ * folder it was loaded from, so the manifest fetched here is the one on disk,
+ * which may be newer than the running one.
+ */
+export const updater = {
+  async diskVersion() {
+    const res = await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })
+    return (await res.json()).version
+  },
+  reload: () => chrome.runtime.reload(),
+  /** Opens the update page (a path inside the extension), or brings back the one already open. */
+  async openPage(path) {
+    const url = chrome.runtime.getURL(path)
+    const { update_tab: id } = await chrome.storage.local.get('update_tab')
+    if (id !== undefined) {
+      try {
+        const tab = await chrome.tabs.update(id, { url, active: true })
+        await chrome.windows.update(tab.windowId, { focused: true })
+        return
+      } catch {} // closed meanwhile
+    }
+    const tab = await chrome.tabs.create({ url, active: true })
+    await chrome.storage.local.set({ update_tab: tab.id })
+  },
+  async closePage() {
+    const { update_tab: id } = await chrome.storage.local.get('update_tab')
+    await chrome.storage.local.remove('update_tab')
+    if (id !== undefined) await chrome.tabs.remove(id).catch(() => {})
+  },
+}
+
 export const system = {
   cpu: () => chrome.system.cpu.getInfo(),
   memory: () => chrome.system.memory.getInfo(),

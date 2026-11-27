@@ -35,6 +35,29 @@ Trade-offs:
 - A student can remove an unpacked extension. The device then shows as offline.
 - If Developer mode is greyed out, the Chromebook is school-managed. Use Google Admin below.
 
+### Updating
+
+Chrome only auto-updates extensions from the Web Store or through Google Admin, and an extension can't write its
+own folder. Its **update page** can, though, once the user grants it that folder (File System Access API). So:
+
+1. Put the new console in place (it carries the new extension). Older Chromebooks show **Update available**.
+2. Select them and click **Update agent**. Each Chromebook opens the update page (`update.html`).
+3. On the Chromebook, click **Update now**. **First time only:** pick the `proctornode-agent` folder the agent was
+   loaded from (`chrome://extensions` shows it under *Loaded from*) and click **Allow**. The folder is remembered.
+4. The page downloads the new version from the console (`/install/chromebook.json`), writes every file into the
+   folder (`manifest.json` last), and reloads the extension. Its storage survives the reload, so it stays approved.
+
+If Chrome keeps the permission ("Allow on every visit"), the page updates without any click.
+
+Rules:
+- **Don't Remove and re-add the extension.** Removing it deletes its storage (device id and token), so the
+  Chromebook registers again as a new, pending device.
+- It never reloads while an exam is running. The console also refuses **Update agent** for such rooms.
+- **Fallback:** if the page shows an error, its *Update by hand* link gives the manual steps: download the zip and
+  copy its files over the folder with **Replace**. The extension notices the newer `manifest.json` on disk within
+  about a minute and reloads. As a last resort, use the **Update** button at the top of `chrome://extensions`.
+- Versions before 0.5.0 lack the update page: copy 0.5.0 over them by hand once.
+
 ### Closing the gaps in site blocking
 
 The extension only sees normal browser windows, so a student can still get around it:

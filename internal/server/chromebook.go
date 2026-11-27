@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,12 +30,12 @@ const chromebookZipFolder = "proctornode-agent"
 
 type zipCache struct {
 	mu sync.Mutex
-	m  map[string][]byte // host → zip
+	m  map[string][]byte // "zip|json <server>" → bundle
 }
 
-// chromebookZip returns the extension, preconfigured for server, as a zip.
-// The output is deterministic: sorted entries, fixed timestamps.
-func chromebookZip(files fs.FS, server string) ([]byte, error) {
+// chromebookFiles returns the extension's files, preconfigured for server
+// (path → content, with config.json added).
+func chromebookFiles(files fs.FS, server string) (map[string][]byte, error) {
 	var paths []string
 	err := fs.WalkDir(files, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -56,6 +57,16 @@ func chromebookZip(files fs.FS, server string) ([]byte, error) {
 			return nil, err
 		}
 		contents[p] = b
+	}
+	return contents, nil
+}
+
+// chromebookZip returns the extension, preconfigured for server, as a zip.
+// The output is deterministic: sorted entries, fixed timestamps.
+func chromebookZip(files fs.FS, server string) ([]byte, error) {
+	contents, err := chromebookFiles(files, server)
+	if err != nil {
+		return nil, err
 	}
 	names := make([]string, 0, len(contents))
 	for n := range contents {
@@ -105,46 +116,89 @@ func (s *Server) toPlainListener(w http.ResponseWriter, r *http.Request) bool {
 		host = r.Host
 	}
 	host = strings.Trim(host, "[]")
-	http.Redirect(w, r, "http://"+net.JoinHostPort(host, strconv.Itoa(s.Info.PlainPort))+r.URL.Path, http.StatusTemporaryRedirect)
+	target := "http://" + net.JoinHostPort(host, strconv.Itoa(s.Info.PlainPort)) + r.URL.Path
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery // keeps ?update= for the Chromebook update page
+	}
+	http.Redirect(w, r, target, http.StatusTemporaryRedirect)
 	return true
 }
 
 func (s *Server) handleChromebookZip(w http.ResponseWriter, r *http.Request) {
-	if s.toPlainListener(w, r) {
-		return
-	}
-	if s.ExtensionFS == nil {
-		http.Error(w, "this console has no Chromebook agent built in\n", http.StatusNotFound)
-		return
-	}
-	server, ok := plainServerURL(r)
+	b, ok := s.chromebookBundle(w, r, "zip", chromebookZip)
 	if !ok {
-		http.Error(w, "invalid Host header\n", http.StatusBadRequest)
 		return
 	}
-	s.zips.mu.Lock()
-	b, cached := s.zips.m[server]
-	s.zips.mu.Unlock()
-	if !cached {
-		var err error
-		if b, err = chromebookZip(s.ExtensionFS, server); err != nil {
-			s.Log.Error("build chromebook zip", "err", err)
-			http.Error(w, "internal error\n", http.StatusInternalServerError)
-			return
-		}
-		s.zips.mu.Lock()
-		if len(s.zips.m) > 32 { // many Host spellings: don't grow forever
-			s.zips.m = map[string][]byte{}
-		}
-		s.zips.m[server] = b
-		s.zips.mu.Unlock()
-	}
-	s.Audit.Record(r.Context(), audit.ActorSystem, audit.ActionInstallScript, "chromebook", "ip="+clientIP(r), "")
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="proctornode-chromebook.zip"`)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(b)
 }
+
+// chromebookUpdate is what the extension's update page writes into its own
+// folder: every file (base64 in JSON) plus the version it carries.
+type chromebookUpdate struct {
+	Version string            `json:"version"`
+	Files   map[string][]byte `json:"files"`
+}
+
+// handleChromebookJSON serves the extension as one JSON document for the
+// one-click update page (update.html), which writes the files itself.
+func (s *Server) handleChromebookJSON(w http.ResponseWriter, r *http.Request) {
+	b, ok := s.chromebookBundle(w, r, "json", func(files fs.FS, server string) ([]byte, error) {
+		contents, err := chromebookFiles(files, server)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(chromebookUpdate{Version: s.extensionVersion(), Files: contents})
+	})
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(b)
+}
+
+// chromebookBundle builds (and caches per server address) the extension in
+// one format, after the checks every Chromebook download shares.
+func (s *Server) chromebookBundle(w http.ResponseWriter, r *http.Request, kind string,
+	build func(fs.FS, string) ([]byte, error)) ([]byte, bool) {
+	if s.toPlainListener(w, r) {
+		return nil, false
+	}
+	if s.ExtensionFS == nil {
+		http.Error(w, "this console has no Chromebook agent built in\n", http.StatusNotFound)
+		return nil, false
+	}
+	server, ok := plainServerURL(r)
+	if !ok {
+		http.Error(w, "invalid Host header\n", http.StatusBadRequest)
+		return nil, false
+	}
+	key := kind + " " + server
+	s.zips.mu.Lock()
+	b, cached := s.zips.m[key]
+	s.zips.mu.Unlock()
+	if !cached {
+		var err error
+		if b, err = build(s.ExtensionFS, server); err != nil {
+			s.Log.Error("build chromebook "+kind, "err", err)
+			http.Error(w, "internal error\n", http.StatusInternalServerError)
+			return nil, false
+		}
+		s.zips.mu.Lock()
+		if len(s.zips.m) > 32 { // many Host spellings: don't grow forever
+			s.zips.m = map[string][]byte{}
+		}
+		s.zips.m[key] = b
+		s.zips.mu.Unlock()
+	}
+	s.Audit.Record(r.Context(), audit.ActorSystem, audit.ActionInstallScript, "chromebook "+kind, "ip="+clientIP(r), "")
+	return b, true
+}
+
+var validVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,3}$`)
 
 var chromebookPage = template.Must(template.New("chromebook").Parse(`<!doctype html>
 <html lang="en">
@@ -165,6 +219,23 @@ var chromebookPage = template.Must(template.New("chromebook").Parse(`<!doctype h
     <span class="brand"><img src="/brand/logo.svg" alt="" width="30" height="30">ProctorNode</span>
     <button type="button" class="icon-btn" data-theme-toggle hidden><svg aria-hidden="true"><use href="/brand/icons.svg#moon"/></svg></button>
   </div>
+  {{if .Update}}
+  <div class="card">
+    <h1>Update the ProctorNode agent</h1>
+    <p class="lead">Your teacher started an update to version <strong>{{.Update}}</strong> from <strong>{{.Server}}</strong>.
+      Replace the files, and the agent restarts by itself. <strong>Don't remove the extension</strong>: that would
+      need a new approval.</p>
+    <ol>
+      <li><a class="btn" href="/install/chromebook.zip" download>Download update</a></li>
+      <li>Open the <strong>Files</strong> app, right-click <code>proctornode-chromebook.zip</code> and choose <strong>Extract all</strong>.</li>
+      <li>Open the new <code>{{.Folder}}</code> folder, select everything (<kbd>Ctrl</kbd>+<kbd>A</kbd>) and copy it (<kbd>Ctrl</kbd>+<kbd>C</kbd>).</li>
+      <li>Open the <code>{{.Folder}}</code> folder the agent was first installed from, paste (<kbd>Ctrl</kbd>+<kbd>V</kbd>) and choose <strong>Replace</strong>.
+        Not sure which folder? <code>chrome://extensions</code> shows it under ProctorNode Agent → <em>Loaded from</em>.</li>
+      <li>Done. Within a minute the agent restarts on the new version and this page closes.</li>
+    </ol>
+    <p class="note">If the page stays open: open <code>chrome://extensions</code> and click <strong>Update</strong> at the top (Developer mode).</p>
+  </div>
+  {{else}}
   <div class="card">
     <h1>Set up this Chromebook</h1>
     <p class="lead">Installs the ProctorNode agent for the console at <strong>{{.Server}}</strong>.</p>
@@ -177,6 +248,7 @@ var chromebookPage = template.Must(template.New("chromebook").Parse(`<!doctype h
     </ol>
     <p class="note">Keep the extracted folder: Chrome runs the agent from it. If Developer mode is greyed out, this Chromebook is managed by your school; ask the administrator to install ProctorNode through Google Admin instead.</p>
   </div>
+  {{end}}
 </main>
 </body>
 </html>
@@ -193,7 +265,12 @@ func (s *Server) handleChromebookPage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	chromebookPage.Execute(w, map[string]string{"Server": server, "Folder": chromebookZipFolder})
+	// ?update=<version> is the page the extension opens for "Update agent".
+	update := r.URL.Query().Get("update")
+	if !validVersion.MatchString(update) {
+		update = ""
+	}
+	chromebookPage.Execute(w, map[string]string{"Server": server, "Folder": chromebookZipFolder, "Update": update})
 }
 
 // PlainHandler is the handler for the plain-HTTP listener (:8080) next to the
@@ -205,6 +282,7 @@ func (s *Server) PlainHandler(redirect http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /chromebook", s.handleChromebookPage)
 	mux.HandleFunc("GET /install/chromebook.zip", s.handleChromebookZip)
+	mux.HandleFunc("GET /install/chromebook.json", s.handleChromebookJSON)
 	mux.HandleFunc("GET /brand/", s.handleBrand) // public theme assets for the setup page
 	mux.HandleFunc("POST /api/agent/register", s.handleAgentRegister)
 	mux.HandleFunc("GET /api/agent/ws", s.handleAgentWS)

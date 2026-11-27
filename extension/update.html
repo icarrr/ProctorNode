@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Update ProctorNode</title>
+    <style>
+      /* Obsidian dark, as on the console (the extension can't load /brand/ assets). */
+      :root { color-scheme: dark; --bg: #0b0f19; --surface: rgb(30 41 59 / 0.55); --line: rgb(255 255 255 / 0.08);
+        --ink: #f9fafb; --ink-2: #cbd5e1; --muted: #9ca3af; --bad: #f43f5e; --ok: #10b981;
+        --gradient: linear-gradient(135deg, #6366f1, #8b5cf6); }
+      html, body { margin: 0; height: 100%; color: var(--ink); font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      body {
+        display: grid; place-items: center; text-align: center; padding: 1rem; box-sizing: border-box;
+        background: radial-gradient(1100px 560px at 0% -10%, rgb(99 102 241 / 0.14), transparent 60%),
+          radial-gradient(900px 480px at 100% 0%, rgb(139 92 246 / 0.1), transparent 60%), var(--bg);
+      }
+      main { max-width: 560px; padding: 2.5rem 2rem; border: 1px solid var(--line); border-radius: 18px; background: var(--surface);
+        box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.7); }
+      h1 { font-size: 2rem; letter-spacing: -0.02em; margin: 0 0 1rem; }
+      p { font-size: 1.1rem; margin: 0 0 1rem; color: var(--ink-2); }
+      p.small { font-size: .95rem; color: var(--muted); }
+      button { font: inherit; font-size: 1.2rem; font-weight: 600; color: #fff; background: var(--gradient); border: 0;
+        border-radius: 12px; padding: .8rem 2.2rem; cursor: pointer; box-shadow: 0 8px 24px -8px rgb(99 102 241 / 0.7); }
+      button:disabled { opacity: .5; cursor: default; }
+      #status.error { color: var(--bad); }
+      #status.ok { color: var(--ok); }
+      a { color: #a5b4fc; }
+      [hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 id="title">Update ProctorNode</h1>
+      <p id="first" hidden>First time only: choose the <strong>proctornode-agent</strong> folder you installed the agent from.</p>
+      <p><button id="go" type="button" hidden>Update now</button></p>
+      <p id="status"></p>
+      <p class="small" id="fallback" hidden>Doesn't work? <a id="manual" target="_blank">Update by hand</a> instead.</p>
+    </main>
+    <script type="module" src="update.js"></script>
+  </body>
+</html>

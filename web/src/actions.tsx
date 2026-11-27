@@ -18,6 +18,8 @@ export interface ActionDef {
   allowOffline?: boolean
   /** Ask for an optional message shown on the client. */
   withMessage?: boolean
+  /** Extra per-device rule; returns why the device is skipped, or null. */
+  extra?: (d: Device) => string | null
 }
 
 export const ACTIONS: ActionDef[] = [
@@ -57,6 +59,15 @@ export const ACTIONS: ActionDef[] = [
     confirm: (n) => `Let ${n} computer${n === 1 ? '' : 's'} sleep and dim normally again?`,
   },
   {
+    key: 'update_agent',
+    label: 'Update agent',
+    capability: 'self_update',
+    destructive: false,
+    extra: (d) => (d.update_available ? null : 'no newer agent on the console'),
+    confirm: (n) =>
+      `Update the agent on ${n} device${n === 1 ? '' : 's'}? PCs download the new agent from this console, check it and restart it by themselves (about 5–10 s offline; lock and keep-awake are re-applied). Chromebooks open an update page instead: someone clicks Update now on each one (the first time, they also pick the agent folder). Rooms with a running exam are skipped.`,
+  },
+  {
     key: 'restart',
     label: 'Restart',
     capability: 'power',
@@ -77,8 +88,12 @@ export const ACTIONS: ActionDef[] = [
 export function ineligibleReason(d: Device, a: ActionDef): string | null {
   if (!d.approved) return 'not approved'
   if (!d.online) return a.allowOffline ? null : 'offline'
-  if (!d.capabilities[a.capability]) return 'not supported by this device'
-  return null
+  if (!d.capabilities[a.capability]) {
+    if (a.key === 'update_agent' && d.agent_type === 'native') return 'agent too old to update itself: re-run the setup line once'
+    if (a.key === 'update_agent' && d.agent_type === 'chromeos') return 'extension too old: copy the new version onto it by hand once'
+    return 'not supported by this device'
+  }
+  return a.extra ? a.extra(d) : null
 }
 
 const statusLabel: Record<ActionStatus, string> = {
@@ -117,6 +132,7 @@ export function ActionDialog(props: { action: ActionDef; devices: Device[]; onCl
 
   const failed = results.filter((r) => r.status !== 'ok' && r.status !== 'queued')
   const queued = results.filter((r) => r.status === 'queued')
+  const notes = results.filter((r) => r.status === 'ok' && r.error)
 
   return (
     <Modal title={phase === 'done' ? `${action.label}: results` : action.label} onClose={props.onClose}>
@@ -176,6 +192,15 @@ export function ActionDialog(props: { action: ActionDef; devices: Device[]; onCl
             <strong>{results.length - failed.length - queued.length}</strong> of {results.length} done
             {queued.length > 0 && <>, <strong>{queued.length}</strong> queued</>}.
           </p>
+          {notes.length > 0 && (
+            <ul class="result-list">
+              {notes.map((r) => (
+                <li>
+                  {r.name}: <span class="muted">{r.error}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           {queued.length > 0 && (
             <ul class="result-list">
               {queued.map((r) => (
