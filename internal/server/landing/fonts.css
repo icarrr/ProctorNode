@@ -1,0 +1,8 @@
+/* Inter for every ProctorNode page (landing, operator console, Chromebook
+   setup). Linked next to obsidian-tokens.css, which names it in --font-sans. */
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}

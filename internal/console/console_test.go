@@ -46,8 +46,18 @@ func TestInitialPasswordFileLifecycle(t *testing.T) {
 		t.Fatal("EnsureAdmin created a second admin")
 	}
 
+	// Renamed ("admin" handed to a named operator): the password still works, so keep it.
+	users, _ := app.Auth.ListUsers(ctx)
+	if _, err := app.Auth.RenameUser(ctx, users[0].ID, "budi"); err != nil {
+		t.Fatal(err)
+	}
+	app.CleanupInitialPassword(ctx)
+	if _, err := os.Stat(app.InitialPasswordFile()); err != nil {
+		t.Fatal("password file removed after a rename, though it still logs in")
+	}
+
 	// Changed by any means: cleanup removes it.
-	if err := app.Auth.SetPassword(ctx, "admin", "a-new-password"); err != nil {
+	if err := app.Auth.SetPassword(ctx, "budi", "a-new-password"); err != nil {
 		t.Fatal(err)
 	}
 	app.CleanupInitialPassword(ctx)

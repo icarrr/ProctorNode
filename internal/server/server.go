@@ -38,17 +38,24 @@ type Server struct {
 	// AgentsDir holds agent binaries (proctornode-agent-<os>-<arch>[.exe]) served
 	// to the one-line setup scripts. Empty disables binary downloads.
 	AgentsDir string
-	Info      Info // shown in the UI so operators can verify agents' pinned cert
-	Log       *slog.Logger
-	// OnPasswordChanged (optional) runs after an operator changes their own password.
-	OnPasswordChanged func(username string)
+	// ExtensionFS is the ChromeOS agent extension, served preconfigured at
+	// /install/chromebook.zip. Nil disables Chromebook setup.
+	ExtensionFS fs.FS
+	Info        Info // shown in the UI so operators can verify agents' pinned cert
+	Log         *slog.Logger
+	// OnCredentialsChanged (optional) runs after any operator password change,
+	// reset or rename (the console drops its first-run password file then).
+	OnCredentialsChanged func()
 
 	agents   *agentHub
 	browsers *browserHub
 	screens  *screenState
 	policies *policyAcks
 	throttle *auth.Throttle
-	hashes   *agentHashes
+	// registerLimit caps agent registrations per IP (enrollment is open).
+	registerLimit *auth.Throttle
+	hashes        *agentHashes
+	zips          *zipCache
 }
 
 // Info is public metadata about this console.
@@ -59,6 +66,10 @@ type Info struct {
 	URLs        []string `json:"urls"`
 	// AgentPlatforms lists agent builds available for one-line setup; filled per request.
 	AgentPlatforms []string `json:"agent_platforms"`
+	// PlainPort is the plain-HTTP listener serving Chromebook setup (0 = none).
+	PlainPort int `json:"-"`
+	// Setup holds the one-line install commands for clients; filled per request.
+	Setup *SetupCommands `json:"setup,omitempty"`
 }
 
 // New builds a Server and hooks registry changes to browser pushes.
@@ -72,7 +83,9 @@ func New(s Server) *Server {
 	srv.screens = newScreenState()
 	srv.policies = &policyAcks{}
 	srv.throttle = auth.NewThrottle()
+	srv.registerLimit = &auth.Throttle{Max: 10, Window: 5 * time.Minute, Lockout: 5 * time.Minute, Now: time.Now}
 	srv.hashes = &agentHashes{m: map[string]hashEntry{}}
+	srv.zips = &zipCache{m: map[string][]byte{}}
 	srv.Registry.OnChange = srv.pushDevice
 	return srv
 }
@@ -102,7 +115,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/agent/register", s.handleAgentRegister)
 	mux.HandleFunc("GET /api/agent/ws", s.handleAgentWS)
 	mux.HandleFunc("GET /api/agent/transfers/{id}/content", s.handleAgentTransferContent)
-	mux.HandleFunc("GET /install/{file}", s.handleInstallScript)
+	mux.HandleFunc("GET /install/{file}", s.handleInstallScript) // linux.sh, windows.ps1
+	mux.HandleFunc("GET /install/chromebook.zip", s.handleChromebookZip)
+	mux.HandleFunc("GET /chromebook", s.handleChromebookPage)
+	mux.HandleFunc("GET /{$}", s.handleLanding) // landing page, or the UI when signed in
+	mux.HandleFunc("GET /brand/", s.handleBrand)
 	mux.HandleFunc("GET /install/agent/{platform}", s.handleInstallAgent)
 
 	// Operator.
@@ -113,6 +130,8 @@ func (s *Server) Handler() http.Handler {
 	op("GET /api/users", s.handleListUsers)
 	op("POST /api/users", s.handleCreateUser)
 	op("DELETE /api/users/{id}", s.handleDeleteUser)
+	op("PATCH /api/users/{id}", s.handleRenameUser)
+	op("POST /api/users/{id}/password", s.handleResetPassword)
 	op("GET /api/ws", s.handleBrowserWS)
 	op("GET /api/screen/ws", s.handleScreenWS)
 
@@ -121,6 +140,9 @@ func (s *Server) Handler() http.Handler {
 	op("PATCH /api/devices/{id}", s.handleUpdateDevice)
 	op("POST /api/devices/{id}/approve", s.handleApproveDevice)
 	op("DELETE /api/devices/{id}", s.handleDeleteDevice)
+	op("POST /api/devices/{id}/block", s.handleBlockDevice)
+	op("GET /api/blocked-machines", s.handleListBlocked)
+	op("DELETE /api/blocked-machines/{machine_id}", s.handleUnblock)
 	op("GET /api/devices/{id}/processes", s.handleDeviceProcesses)
 	op("POST /api/actions", s.handleAction)
 
@@ -148,10 +170,6 @@ func (s *Server) Handler() http.Handler {
 	op("GET /api/transfers", s.handleListTransfers)
 	op("POST /api/transfers", s.handleCreateTransfer)
 	op("POST /api/transfers/{id}/retry", s.handleRetryTransfer)
-
-	op("GET /api/enrollment-tokens", s.handleListEnrollTokens)
-	op("POST /api/enrollment-tokens", s.handleCreateEnrollToken)
-	op("DELETE /api/enrollment-tokens/{id}", s.handleRevokeEnrollToken)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
@@ -200,7 +218,9 @@ func (s *Server) csrfGuard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if o := r.Header.Get("Origin"); o != "" {
+		// Agents authenticate with a device token, never a cookie, so CSRF does
+		// not apply; the Chromebook extension posts from chrome-extension://.
+		if o := r.Header.Get("Origin"); o != "" && !strings.HasPrefix(r.URL.Path, "/api/agent/") {
 			u, err := url.Parse(o)
 			if err != nil || u.Host != r.Host {
 				writeError(w, http.StatusForbidden, "cross-origin request blocked")

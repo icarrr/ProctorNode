@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import { useLive } from '../live'
 import { byName } from '../format'
-import { useScreens } from '../screen'
-import { Empty, LockBadge } from '../components/ui'
+import { STALE_MS, useScreens } from '../screen'
+import { Empty, Freshness, LockBadge } from '../components/ui'
 import type { Device } from '../types'
 
 const SIZES = [4, 9, 16, 25]
@@ -94,7 +94,7 @@ export function ScreenWall() {
 }
 
 function Wall({ devices, watch, columns }: { devices: Device[]; watch: Device[]; columns: number }) {
-  const { attach, states } = useScreens(
+  const { attach, states, ages } = useScreens(
     watch.map((d) => d.id),
     'thumb',
   )
@@ -112,6 +112,7 @@ function Wall({ devices, watch, columns }: { devices: Device[]; watch: Device[];
             <div class="wall-screen">
               <canvas ref={attach(d.id)} />
               {message && <div class="wall-overlay">{message}</div>}
+              {!message && <Freshness age={ages[d.id]} stale={STALE_MS} />}
             </div>
             <div class="wall-label">
               <span class={`dot dot-${d.status}`} />

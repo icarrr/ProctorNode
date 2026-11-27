@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks'
 import { api } from '../api'
 import type { User } from '../types'
+import { ThemeToggle } from '../components/ui'
 
 export function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const [username, setUsername] = useState('')
@@ -10,6 +11,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
 
   return (
     <div class="login-wrap">
+      <ThemeToggle class="login-theme" />
       <form
         class="login card"
         onSubmit={async (e) => {
@@ -25,7 +27,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
         }}
       >
         <div class="brand brand-large">
-          <span class="brand-mark" aria-hidden="true" />
+          <img src="/brand/logo.svg" alt="" width="40" height="40" />
           ProctorNode
         </div>
         <p class="muted">Operator console</p>
@@ -47,6 +49,9 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
         <button class="btn btn-primary btn-block" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
+        <a class="login-home" href="/">
+          ← ProctorNode home and device setup
+        </a>
       </form>
     </div>
   )

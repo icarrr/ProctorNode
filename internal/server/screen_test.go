@@ -185,3 +185,39 @@ func TestRemoteSessionOwnershipAndAudit(t *testing.T) {
 		t.Fatalf("start audit entries: %+v", started)
 	}
 }
+
+// A wall switching pages closes one viewer and opens the next at once. The
+// agent must end up capturing, never with a stop that overtook the start.
+func TestScreenViewerSwapEndsCapturing(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	pc := h.connectAgent(t, "pc-swap", protocol.Capabilities{Screen: true}, true, okReply)
+
+	v := h.openViewer(t, pc.id, "thumb")
+	v.expect("screen.streams")
+	pc.next(t, screenStart(640))
+	for i := 0; i < 20; i++ {
+		// Like the browser: close the old socket, then open the new one at once.
+		v.conn.Close(websocket.StatusNormalClosure, "")
+		v = h.openViewer(t, pc.id, "thumb")
+	}
+	v.expect("screen.streams")
+
+	// Let every queued command reach the agent, then look at the last one.
+	time.Sleep(500 * time.Millisecond)
+	last := ""
+	for {
+		select {
+		case c := <-pc.cmds:
+			if c.Action == protocol.ActionScreenStart || c.Action == protocol.ActionScreenStop {
+				last = c.Action
+			}
+			continue
+		default:
+		}
+		break
+	}
+	if last == protocol.ActionScreenStop {
+		t.Fatal("agent left stopped while a viewer is watching")
+	}
+}

@@ -88,23 +88,30 @@ func (a *App) InitialPasswordFile() string {
 	return filepath.Join(a.Paths.Root, "initial-admin-password.txt")
 }
 
-// RemoveInitialPasswordFile deletes the first-run password file. Call it
-// whenever admin's password changes.
+// RemoveInitialPasswordFile deletes the first-run password file.
 func (a *App) RemoveInitialPasswordFile() {
 	os.Remove(a.InitialPasswordFile())
 }
 
-// CleanupInitialPassword removes the first-run password file if that
-// password no longer logs in (changed by any means while the console was down).
+// CleanupInitialPassword removes the first-run password file once that
+// password logs in no operator any more: changed, reset, or changed while the
+// console was down. Accounts can be renamed, so every operator is checked,
+// not just "admin".
 func (a *App) CleanupInitialPassword(ctx context.Context) {
 	b, err := os.ReadFile(a.InitialPasswordFile())
 	if err != nil {
 		return
 	}
+	users, err := a.Auth.ListUsers(ctx)
+	if err != nil {
+		return // keep the file rather than lose the only copy
+	}
 	for _, line := range strings.Split(string(b), "\n") {
 		if pw, ok := strings.CutPrefix(line, "password: "); ok {
-			if a.Auth.CheckPassword(ctx, "admin", pw) {
-				return // still valid: keep it
+			for _, u := range users {
+				if a.Auth.CheckPassword(ctx, u.Username, pw) {
+					return // still valid: keep it
+				}
 			}
 		}
 	}
@@ -113,9 +120,11 @@ func (a *App) CleanupInitialPassword(ctx context.Context) {
 
 // ServeOptions are runtime inputs to Serve.
 type ServeOptions struct {
-	WebFS  fs.FS
-	Log    *slog.Logger
-	Banner func(info server.Info) // printed once listeners are up
+	WebFS fs.FS
+	// ExtensionFS is the ChromeOS agent extension handed out to Chromebooks.
+	ExtensionFS fs.FS
+	Log         *slog.Logger
+	Banner      func(info server.Info) // printed once listeners are up
 }
 
 // Serve runs the console until ctx ends.
@@ -157,16 +166,23 @@ func (a *App) Serve(ctx context.Context, opt ServeOptions) error {
 		info.URLs = append(info.URLs, fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(ip.String(), strconv.Itoa(port))))
 	}
 
+	// Plain-HTTP listener: unmanaged Chromebooks connect to it, because a
+	// browser cannot pin the self-signed certificate (see server.PlainHandler).
+	if tlsCfg == nil {
+		info.PlainPort = port
+	} else if cfg.RedirectListen != "" {
+		if _, p, err := net.SplitHostPort(cfg.RedirectListen); err == nil {
+			info.PlainPort, _ = strconv.Atoi(p)
+		}
+	}
+
 	srv := server.New(server.Server{
 		Auth: a.Auth, Audit: a.Audit, Devices: a.Store, Registry: device.NewRegistry(),
 		Files: filetransfer.New(a.DB, a.Paths.Files),
 		Exams: exam.New(a.DB),
 		WebFS: opt.WebFS, Info: info, Log: log, AgentsDir: cfg.ResolveAgentsDir(),
-		OnPasswordChanged: func(username string) {
-			if username == "admin" {
-				a.RemoveInitialPasswordFile()
-			}
-		},
+		ExtensionFS: opt.ExtensionFS,
+		OnCredentialsChanged: func() { a.CleanupInitialPassword(context.Background()) },
 	})
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),
@@ -184,7 +200,7 @@ func (a *App) Serve(ctx context.Context, opt ServeOptions) error {
 
 	var redirect *http.Server
 	if tlsCfg != nil && cfg.RedirectListen != "" {
-		redirect = &http.Server{Addr: cfg.RedirectListen, Handler: redirectHandler(port), ReadHeaderTimeout: 10 * time.Second}
+		redirect = &http.Server{Addr: cfg.RedirectListen, Handler: srv.PlainHandler(redirectHandler(port)), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
 			if err := redirect.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Warn("HTTP redirect listener disabled", "addr", cfg.RedirectListen, "err", err)

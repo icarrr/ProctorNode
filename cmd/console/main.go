@@ -14,10 +14,10 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 
 	"golang.org/x/term"
 
+	"github.com/icarrr/proctornode/extension"
 	"github.com/icarrr/proctornode/internal/audit"
 	"github.com/icarrr/proctornode/internal/console"
 	"github.com/icarrr/proctornode/internal/database"
@@ -34,7 +34,7 @@ Usage:
   proctornode-console [serve] [flags]          run the console (default)
   proctornode-console user add <name>          create an operator account
   proctornode-console user passwd <name>       change an operator's password
-  proctornode-console token create [flags]     create an agent enrollment token
+  proctornode-console setup-commands [flags]   print the one-line agent setup for clients
   proctornode-console backup --out FILE        copy the database (safe while running)
   proctornode-console version
 
@@ -60,8 +60,8 @@ func run(args []string) error {
 		return cmdServe(args)
 	case "user":
 		return cmdUser(args)
-	case "token":
-		return cmdToken(args)
+	case "setup-commands":
+		return cmdSetupCommands(args)
 	case "backup":
 		return cmdBackup(args)
 	case "version":
@@ -132,8 +132,9 @@ func cmdServe(args []string) error {
 	}
 
 	return app.Serve(ctx, console.ServeOptions{
-		WebFS: webFS,
-		Log:   log,
+		WebFS:       webFS,
+		ExtensionFS: extension.Files,
+		Log:         log,
 		Banner: func(info server.Info) {
 			fmt.Printf("\nProctorNode Console %s\n", version)
 			fmt.Printf("Data directory: %s\n\n", app.Paths.Root)
@@ -189,9 +190,7 @@ func cmdUser(args []string) error {
 		return err
 	}
 	app.Audit.Record(ctx, "cli", audit.ActionChangePassword, name, "", "")
-	if name == "admin" {
-		app.RemoveInitialPasswordFile()
-	}
+	app.CleanupInitialPassword(ctx) // drops the first-run password file once it stops working
 	fmt.Printf("Password changed for %q\n", name)
 	return nil
 }
@@ -220,42 +219,32 @@ func promptPassword() (string, error) {
 	return string(a), nil
 }
 
-func cmdToken(args []string) error {
-	if len(args) < 1 || args[0] != "create" {
-		return errors.New("usage: proctornode-console token create [--label L] [--ttl-hours N] [--server URL] [--data-dir DIR]")
-	}
-	fset := flag.NewFlagSet("token", flag.ExitOnError)
+// cmdSetupCommands prints the one-liners that install the agent on a client.
+// No token is involved: the device registers as pending and an operator
+// approves it in the console.
+func cmdSetupCommands(args []string) error {
+	fset := flag.NewFlagSet("setup-commands", flag.ExitOnError)
 	dataDir := dataDirFlag(fset)
-	label := fset.String("label", "", "label shown in the console, e.g. Room A")
-	ttl := fset.Int("ttl-hours", 0, "expiry in hours (0 = never)")
-	serverURL := fset.String("server", "", "console URL clients should use in the setup commands (default: first LAN address)")
-	fset.Parse(args[1:])
+	serverURL := fset.String("server", "", "console URL clients should use (default: first LAN address)")
+	fset.Parse(args)
 
 	app, err := console.Open(*dataDir)
 	if err != nil {
 		return err
 	}
 	defer app.Close()
-	ctx := context.Background()
-	token, rec, err := app.Auth.CreateEnrollmentToken(ctx, *label, time.Duration(*ttl)*time.Hour)
-	if err != nil {
-		return err
-	}
-	app.Audit.Record(ctx, "cli", audit.ActionCreateEnrollToken, rec.Label, fmt.Sprintf("id=%d ttl_hours=%d", rec.ID, *ttl), "")
-	fmt.Println(token)
-
 	url, fp, pin, err := app.SetupURL()
 	if err != nil {
-		return fmt.Errorf("token created, but reading the certificate failed: %w", err)
+		return fmt.Errorf("read the certificate: %w", err)
 	}
 	if *serverURL != "" {
 		url = *serverURL
 	}
-	// stdout stays just the token, so TOKEN=$(… token create) keeps working.
-	c := server.BuildSetupCommands(url, token, fp, pin)
-	fmt.Fprintf(os.Stderr, "\nSet up a client with one line (agent binaries must sit next to the console, or in --agents-dir):\n\n")
-	fmt.Fprintf(os.Stderr, "Linux (root):\n  %s\n\n", c.Linux)
-	fmt.Fprintf(os.Stderr, "Windows (Administrator PowerShell):\n  %s\n", c.Windows)
+	c := server.BuildSetupCommands(url, fp, pin)
+	fmt.Println("Set up a client with one line (agent binaries must sit next to the console, or in --agents-dir).")
+	fmt.Println("The device then waits as pending until you approve it in the console.")
+	fmt.Printf("\nLinux (root):\n  %s\n\n", c.Linux)
+	fmt.Printf("Windows (Administrator PowerShell):\n  %s\n", c.Windows)
 	return nil
 }
 

@@ -31,6 +31,7 @@ type screenState struct {
 	info     map[string]protocol.ScreenInfo
 	sessions map[string]*remoteSession // device → session
 	lastKey  map[string]time.Time
+	cmdLocks sync.Map // device → *sync.Mutex: serializes screen.start/stop (see syncCapture)
 }
 
 func newScreenState() *screenState {
@@ -200,7 +201,7 @@ func (s *Server) subscribe(v *screenViewer, id string) {
 		return
 	}
 	if !running || cur != want {
-		go s.startCapture(id, want)
+		go s.syncCapture(id)
 	} else {
 		go s.requestKeyframe(id, true)
 	}
@@ -211,13 +212,14 @@ func (s *Server) unsubscribe(v *screenViewer, id string) {
 	st.mu.Lock()
 	delete(st.subs[id], v)
 	remaining := len(st.subs[id])
-	var restart *remote.Profile
+	changed := false
 	if remaining == 0 {
 		delete(st.subs, id)
 		delete(st.profile, id)
+		changed = true
 	} else if want := bestProfile(st.subs[id]); want != st.profile[id] {
 		st.profile[id] = want
-		restart = &want
+		changed = true
 	}
 	sess := st.sessions[id]
 	st.mu.Unlock()
@@ -225,11 +227,8 @@ func (s *Server) unsubscribe(v *screenViewer, id string) {
 	if sess != nil && sess.viewer == v {
 		s.endRemote(id, "viewer closed")
 	}
-	switch {
-	case remaining == 0:
-		go s.agents.request(contextBG(), id, protocol.ActionScreenStop, nil, commandTimeout)
-	case restart != nil:
-		go s.startCapture(id, *restart)
+	if changed {
+		go s.syncCapture(id)
 	}
 }
 
@@ -243,7 +242,26 @@ func bestProfile(viewers map[*screenViewer]bool) remote.Profile {
 	return best
 }
 
-func (s *Server) startCapture(id string, p remote.Profile) {
+// syncCapture tells the agent what the viewers want right now: screen.start
+// at the best requested profile, or screen.stop when nobody watches. Calls
+// for one device run one at a time and each reads the state when it runs,
+// so the last command the agent gets always matches the viewers left. Before,
+// a stop and a start fired from separate goroutines (a wall switching pages
+// closes one socket and opens another) could arrive in the wrong order and
+// leave the tile frozen.
+func (s *Server) syncCapture(id string) {
+	l, _ := s.screens.cmdLocks.LoadOrStore(id, &sync.Mutex{})
+	mu := l.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+
+	s.screens.mu.Lock()
+	p, watched := s.screens.profile[id]
+	s.screens.mu.Unlock()
+	if !watched {
+		s.agents.request(contextBG(), id, protocol.ActionScreenStop, nil, commandTimeout)
+		return
+	}
 	res, err := s.agents.request(contextBG(), id, protocol.ActionScreenStart,
 		protocol.ScreenParams{Width: p.Width, FPS: p.FPS, Quality: p.Quality}, commandTimeout)
 	if out := withResult(ActionResult{}, res, err); out.Status != StatusOK {
@@ -317,10 +335,10 @@ func (s *Server) onScreenInfo(id string, info protocol.ScreenInfo) {
 // onAgentScreenConnect restarts capture for viewers that were waiting.
 func (s *Server) onAgentScreenConnect(id string) {
 	s.screens.mu.Lock()
-	p, watched := s.screens.profile[id]
+	_, watched := s.screens.profile[id]
 	s.screens.mu.Unlock()
 	if watched {
-		go s.startCapture(id, p)
+		go s.syncCapture(id)
 	}
 }
 

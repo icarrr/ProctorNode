@@ -120,13 +120,9 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 
 func TestAgentEnrollsWithPinnedCertAndReportsTelemetry(t *testing.T) {
 	c := newConsole(t)
-	token, _, err := c.auth.CreateEnrollmentToken(context.Background(), "test", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	fp := tlspin.Fingerprint(c.ts.Certificate().Raw)
 
-	store, _ := runAgent(t, State{ServerURL: c.ts.URL, EnrollmentToken: token, Fingerprint: fp})
+	store, _ := runAgent(t, State{ServerURL: c.ts.URL, Fingerprint: fp})
 
 	var id string
 	waitFor(t, "enrollment", func() bool {
@@ -144,8 +140,8 @@ func TestAgentEnrollsWithPinnedCertAndReportsTelemetry(t *testing.T) {
 		t.Fatalf("stored device: %+v err=%v", d, err)
 	}
 
-	// Removing the device makes the agent re-enroll (token still valid) as a
-	// new pending registration with fresh credentials.
+	// Removing the device makes the agent register again (enrollment is
+	// open) as a new pending device with fresh credentials.
 	st, _ := store.Load()
 	oldToken := st.DeviceToken
 	c.operatorDelete(t, id)
@@ -157,9 +153,8 @@ func TestAgentEnrollsWithPinnedCertAndReportsTelemetry(t *testing.T) {
 
 func TestAgentRefusesWrongFingerprint(t *testing.T) {
 	c := newConsole(t)
-	token, _, _ := c.auth.CreateEnrollmentToken(context.Background(), "test", 0)
 
-	store, _ := runAgent(t, State{ServerURL: c.ts.URL, EnrollmentToken: token, Fingerprint: tlspin.Fingerprint([]byte("not it"))})
+	store, _ := runAgent(t, State{ServerURL: c.ts.URL, Fingerprint: tlspin.Fingerprint([]byte("not it"))})
 	time.Sleep(1500 * time.Millisecond)
 	st, _ := store.Load()
 	if st.DeviceID != "" {
@@ -173,9 +168,8 @@ func TestAgentRefusesWrongFingerprint(t *testing.T) {
 
 func TestAgentTrustOnFirstUseStoresFingerprint(t *testing.T) {
 	c := newConsole(t)
-	token, _, _ := c.auth.CreateEnrollmentToken(context.Background(), "test", 0)
 
-	store, _ := runAgent(t, State{ServerURL: c.ts.URL, EnrollmentToken: token})
+	store, _ := runAgent(t, State{ServerURL: c.ts.URL})
 	want := tlspin.Fingerprint(c.ts.Certificate().Raw)
 	waitFor(t, "pinned fingerprint", func() bool {
 		st, _ := store.Load()
@@ -229,10 +223,9 @@ func (p *fakePower) counts() (int, int) {
 func TestAgentExecutesOperatorCommands(t *testing.T) {
 	c := newConsole(t)
 	ctx := context.Background()
-	token, _, _ := c.auth.CreateEnrollmentToken(ctx, "test", 0)
 	power := &fakePower{}
 
-	store, _ := runAgent(t, State{ServerURL: c.ts.URL, EnrollmentToken: token}, func(a *Agent) {
+	store, _ := runAgent(t, State{ServerURL: c.ts.URL}, func(a *Agent) {
 		a.Power = power
 		a.PowerDelay = 10 * time.Millisecond
 		a.Capabilities = func() protocol.Capabilities {

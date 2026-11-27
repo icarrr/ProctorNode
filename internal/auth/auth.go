@@ -1,5 +1,5 @@
-// Package auth handles operator accounts, browser sessions, enrollment tokens
-// and device tokens. Secrets are never stored in plain text: passwords use
+// Package auth handles operator accounts, browser sessions and device
+// tokens. Secrets are never stored in plain text: passwords use
 // bcrypt, random tokens are stored as SHA-256 hashes.
 package auth
 
@@ -144,23 +144,75 @@ func (s *Service) DeleteUser(ctx context.Context, id int64) (User, error) {
 
 // SetPassword replaces a user's password and ends their existing sessions.
 func (s *Service) SetPassword(ctx context.Context, username, password string) error {
+	var id int64
+	if err := s.DB.QueryRowContext(ctx, "SELECT id FROM users WHERE username = ?", username).Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("user %q not found", username)
+		}
+		return err
+	}
+	_, err := s.SetPasswordByID(ctx, id, password)
+	return err
+}
+
+// SetPasswordByID replaces an operator's password (an operator resetting
+// another's) and ends that operator's sessions.
+func (s *Service) SetPasswordByID(ctx context.Context, id int64, password string) (User, error) {
 	if len(password) < MinPasswordLen {
-		return fmt.Errorf("password must be at least %d characters", MinPasswordLen)
+		return User{}, fmt.Errorf("password must be at least %d characters", MinPasswordLen)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return err
+		return User{}, err
 	}
-	res, err := s.DB.ExecContext(ctx, "UPDATE users SET password_hash = ? WHERE username = ?", string(hash), username)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return User{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("user %q not found", username)
+	defer tx.Rollback()
+	var u User
+	if err := tx.QueryRowContext(ctx, "SELECT id, username FROM users WHERE id = ?", id).Scan(&u.ID, &u.Username); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return User{}, ErrUserNotFound
+		}
+		return User{}, err
 	}
-	_, err = s.DB.ExecContext(ctx,
-		"DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)", username)
-	return err
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash = ? WHERE id = ?", string(hash), id); err != nil {
+		return User{}, err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id = ?", id); err != nil {
+		return User{}, err
+	}
+	return u, tx.Commit()
+}
+
+// RenameUser changes an operator's username (e.g. hands the first-run
+// "admin" account to a named person). Sessions follow the id, so they stay
+// valid. It returns the account as it was before the rename.
+func (s *Service) RenameUser(ctx context.Context, id int64, username string) (User, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return User{}, errors.New("username is required")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback()
+	var old User
+	if err := tx.QueryRowContext(ctx, "SELECT id, username FROM users WHERE id = ?", id).Scan(&old.ID, &old.Username); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return User{}, ErrUserNotFound
+		}
+		return User{}, err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET username = ? WHERE id = ?", username, id); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return User{}, ErrUserExists
+		}
+		return User{}, err
+	}
+	return old, tx.Commit()
 }
 
 // dummyHash makes Login take the same time whether or not the user exists.
@@ -227,96 +279,4 @@ func (s *Service) SessionUser(ctx context.Context, token string) (User, error) {
 func (s *Service) Logout(ctx context.Context, token string) error {
 	_, err := s.DB.ExecContext(ctx, "DELETE FROM sessions WHERE token_hash = ?", HashToken(token))
 	return err
-}
-
-// Enrollment tokens ----------------------------------------------------------
-
-// EnrollmentToken is the stored (non-secret) view of an enrollment token.
-type EnrollmentToken struct {
-	ID        int64  `json:"id"`
-	Label     string `json:"label"`
-	ExpiresAt *int64 `json:"expires_at"`
-	Revoked   bool   `json:"revoked"`
-	Uses      int    `json:"uses"`
-	CreatedAt int64  `json:"created_at"`
-}
-
-// CreateEnrollmentToken returns the plain token (shown once) and its record.
-// ttl <= 0 means it never expires.
-func (s *Service) CreateEnrollmentToken(ctx context.Context, label string, ttl time.Duration) (string, EnrollmentToken, error) {
-	token := NewToken()
-	now := s.Now()
-	t := EnrollmentToken{Label: strings.TrimSpace(label), CreatedAt: now.Unix()}
-	if ttl > 0 {
-		exp := now.Add(ttl).Unix()
-		t.ExpiresAt = &exp
-	}
-	res, err := s.DB.ExecContext(ctx,
-		"INSERT INTO enrollment_tokens(token_hash, label, expires_at, created_at) VALUES (?, ?, ?, ?)",
-		HashToken(token), t.Label, t.ExpiresAt, t.CreatedAt)
-	if err != nil {
-		return "", t, err
-	}
-	t.ID, _ = res.LastInsertId()
-	return token, t, nil
-}
-
-// UseEnrollmentToken validates a token and increments its use count.
-func (s *Service) UseEnrollmentToken(ctx context.Context, token string) error {
-	res, err := s.DB.ExecContext(ctx, `
-		UPDATE enrollment_tokens SET uses = uses + 1
-		WHERE token_hash = ? AND revoked = 0 AND (expires_at IS NULL OR expires_at > ?)`,
-		HashToken(token), s.Now().Unix())
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrInvalidToken
-	}
-	return nil
-}
-
-// CheckEnrollmentToken reports whether a token is currently valid, without
-// counting a use, and returns its label.
-func (s *Service) CheckEnrollmentToken(ctx context.Context, token string) (string, error) {
-	var label string
-	err := s.DB.QueryRowContext(ctx, `
-		SELECT label FROM enrollment_tokens
-		WHERE token_hash = ? AND revoked = 0 AND (expires_at IS NULL OR expires_at > ?)`,
-		HashToken(token), s.Now().Unix()).Scan(&label)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrInvalidToken
-	}
-	return label, err
-}
-
-// ListEnrollmentTokens returns all tokens, newest first.
-func (s *Service) ListEnrollmentTokens(ctx context.Context) ([]EnrollmentToken, error) {
-	rows, err := s.DB.QueryContext(ctx,
-		"SELECT id, label, expires_at, revoked, uses, created_at FROM enrollment_tokens ORDER BY id DESC")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	list := []EnrollmentToken{}
-	for rows.Next() {
-		var t EnrollmentToken
-		if err := rows.Scan(&t.ID, &t.Label, &t.ExpiresAt, &t.Revoked, &t.Uses, &t.CreatedAt); err != nil {
-			return nil, err
-		}
-		list = append(list, t)
-	}
-	return list, rows.Err()
-}
-
-// RevokeEnrollmentToken disables a token. Devices already enrolled keep working.
-func (s *Service) RevokeEnrollmentToken(ctx context.Context, id int64) error {
-	res, err := s.DB.ExecContext(ctx, "UPDATE enrollment_tokens SET revoked = 1 WHERE id = ?", id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
 }

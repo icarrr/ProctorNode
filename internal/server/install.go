@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,15 +16,15 @@ import (
 	"time"
 
 	"github.com/icarrr/proctornode/internal/audit"
-	"github.com/icarrr/proctornode/internal/auth"
 	"github.com/icarrr/proctornode/internal/tlspin"
 )
 
 // One-line agent setup: a client runs a pasted command that pins the
-// console's certificate and fetches /install/{token}.sh or .ps1. The script
-// downloads the agent binary from /install/agent/{os}-{arch}, checks its
-// SHA-256 (embedded in the script) and installs the service with the
-// existing --server/--enroll-token/--fingerprint flags.
+// console's certificate and fetches /install/linux.sh or /install/windows.ps1.
+// No token is needed: enrollment is open and every new device waits as
+// pending until an operator approves it. The script downloads the agent
+// binary from /install/agent/{os}-{arch}, checks its SHA-256 (embedded in the
+// script) and installs the service with --server/--fingerprint.
 
 //go:embed installscripts/*.tmpl
 var installFS embed.FS
@@ -47,24 +46,19 @@ func AgentBinaryName(platform string) string {
 var validHost = regexp.MustCompile(`^[A-Za-z0-9.\-]+(:[0-9]+)?$|^\[[0-9A-Fa-f:.]+\](:[0-9]+)?$`)
 
 type installData struct {
-	Server, Token, Fingerprint, FingerprintHex, Pin string
-	Hashes                                          map[string]string // arch → sha256 hex, for this OS
+	Server, Fingerprint, FingerprintHex, Pin string
+	Hashes                                   map[string]string // arch → sha256 hex, for this OS
 }
 
 func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("file")
-	token, ext, ok := strings.Cut(name, ".")
-	if !ok || (ext != "sh" && ext != "ps1") || token == "" {
+	var goos, tmpl string
+	switch r.PathValue("file") {
+	case "linux.sh":
+		goos, tmpl = "linux", "install.sh.tmpl"
+	case "windows.ps1":
+		goos, tmpl = "windows", "install.ps1.tmpl"
+	default:
 		http.NotFound(w, r)
-		return
-	}
-	label, err := s.Auth.CheckEnrollmentToken(r.Context(), token)
-	if errors.Is(err, auth.ErrInvalidToken) {
-		http.Error(w, "unknown, expired or revoked enrollment token\n", http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		http.Error(w, "internal error\n", http.StatusInternalServerError)
 		return
 	}
 	if !validHost.MatchString(r.Host) {
@@ -75,12 +69,8 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	goos, tmpl := "linux", "install.sh.tmpl"
-	if ext == "ps1" {
-		goos, tmpl = "windows", "install.ps1.tmpl"
-	}
 	data := installData{
-		Server: scheme + "://" + r.Host, Token: token,
+		Server:      scheme + "://" + r.Host,
 		Fingerprint: s.Info.Fingerprint, Pin: s.Info.SPKIPin,
 		Hashes: map[string]string{},
 	}
@@ -94,8 +84,8 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.Audit.Record(r.Context(), audit.ActorSystem, audit.ActionInstallScript, label,
-		fmt.Sprintf("os=%s ip=%s", goos, clientIP(r)), "")
+	s.Audit.Record(r.Context(), audit.ActorSystem, audit.ActionInstallScript, goos,
+		"ip="+clientIP(r), "")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := installTmpl.ExecuteTemplate(w, tmpl, data); err != nil {
@@ -185,25 +175,27 @@ type SetupCommands struct {
 	URL     string `json:"url"`     // console address the commands point at
 	Linux   string `json:"linux"`   // run as root (pipes into sudo sh)
 	Windows string `json:"windows"` // run in an elevated Windows PowerShell
+	// Chromebook is the setup page to open on an unmanaged Chromebook ("" = unavailable).
+	Chromebook string `json:"chromebook,omitempty"`
 }
 
 // BuildSetupCommands returns the setup one-liners for a console reachable at
 // baseURL. With a fingerprint, the download is pinned to the console's
 // certificate: curl checks the public key (pin), PowerShell the cert hash.
-func BuildSetupCommands(baseURL, token, fingerprint, pin string) SetupCommands {
-	base := strings.TrimRight(baseURL, "/") + "/install/" + token
+func BuildSetupCommands(baseURL, fingerprint, pin string) SetupCommands {
+	base := strings.TrimRight(baseURL, "/") + "/install/"
 	c := SetupCommands{URL: baseURL}
 	if fingerprint == "" || pin == "" {
-		c.Linux = fmt.Sprintf("curl -fsS %s.sh | sudo sh", base)
-		c.Windows = fmt.Sprintf("iex (iwr -useb %s.ps1).Content", base)
+		c.Linux = fmt.Sprintf("curl -fsS %slinux.sh | sudo sh", base)
+		c.Windows = fmt.Sprintf("iex (iwr -useb %swindows.ps1).Content", base)
 		return c
 	}
-	c.Linux = fmt.Sprintf("curl -fsSk --pinnedpubkey 'sha256//%s' %s.sh | sudo sh", pin, base)
+	c.Linux = fmt.Sprintf("curl -fsSk --pinnedpubkey 'sha256//%s' %slinux.sh | sudo sh", pin, base)
 	c.Windows = "[Net.ServicePointManager]::SecurityProtocol='Tls12';" +
 		"[Net.ServicePointManager]::ServerCertificateValidationCallback={[BitConverter]::ToString(" +
 		"[Security.Cryptography.SHA256]::Create().ComputeHash($args[1].GetRawCertData())) -replace '-' -eq '" +
 		tlspin.Hex(fingerprint) + "'};" +
-		fmt.Sprintf("iex (iwr -useb %s.ps1).Content", base)
+		fmt.Sprintf("iex (iwr -useb %swindows.ps1).Content", base)
 	return c
 }
 

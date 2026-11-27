@@ -4,9 +4,11 @@
     <meta charset="utf-8" />
     <title>Computer locked</title>
     <style>
-      html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: system-ui, sans-serif; }
+      /* Deliberately plain black; only font and accent follow the Obsidian theme. */
+      html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
       body { display: grid; place-items: center; text-align: center; user-select: none; }
-      h1 { font-size: 4rem; margin: 0 0 1.5rem; letter-spacing: .04em; }
+      h1 { font-size: 4rem; margin: 0 0 1.5rem; letter-spacing: .04em; background: linear-gradient(135deg, #818cf8, #a78bfa);
+        -webkit-background-clip: text; background-clip: text; color: transparent; }
       p { font-size: 1.6rem; margin: 0; color: #cbd5e1; max-width: 70vw; }
     </style>
   </head>

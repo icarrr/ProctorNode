@@ -35,7 +35,6 @@ Usage:
 
 Flags:
   --server URL          console URL, e.g. https://192.168.10.10:8443 (omit to use LAN discovery)
-  --enroll-token TOKEN  enrollment token from the console
   --fingerprint FP      console certificate fingerprint (recommended; otherwise trusted on first use)
   --data-dir DIR        state directory (default %s)
   --files-dir DIR       where received files are saved (default: Public Documents\ProctorNode on
@@ -55,6 +54,8 @@ func parseFlags(name string, args []string) options {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
 	fs.Usage = func() { fmt.Fprintf(os.Stderr, usage, version, platform.DefaultAgentDataDir(), discovery.DefaultPort) }
 	fs.StringVar(&o.server, "server", "", "")
+	// Deprecated: enrollment is open (an operator approves new devices).
+	// Still accepted so older setup scripts keep working; the value is ignored.
 	fs.StringVar(&o.token, "enroll-token", "", "")
 	fs.StringVar(&o.fingerprint, "fingerprint", "", "")
 	fs.StringVar(&o.dataDir, "data-dir", platform.DefaultAgentDataDir(), "")
@@ -204,7 +205,10 @@ func run(args []string) error {
 // installed service runs with only --data-dir. Changing the server or
 // fingerprint resets the device identity, because it belongs to the old console.
 func saveSettings(o options) error {
-	if o.server == "" && o.token == "" && o.fingerprint == "" {
+	if o.token != "" {
+		fmt.Fprintln(os.Stderr, "note: --enroll-token is no longer needed and is ignored; approve this device in the console")
+	}
+	if o.server == "" && o.fingerprint == "" {
 		return nil
 	}
 	if o.server != "" && !strings.HasPrefix(o.server, "https://") && !strings.HasPrefix(o.server, "http://") {
@@ -222,9 +226,6 @@ func saveSettings(o options) error {
 		if o.fingerprint != "" && o.fingerprint != s.Fingerprint {
 			s.Fingerprint = o.fingerprint
 			s.DeviceID, s.DeviceToken = "", ""
-		}
-		if o.token != "" {
-			s.EnrollmentToken = o.token
 		}
 	})
 	return err

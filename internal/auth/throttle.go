@@ -50,6 +50,9 @@ func (t *Throttle) Fail(ip string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.Now()
+	if t.m == nil {
+		t.m = map[string]*throttleEntry{}
+	}
 	if len(t.m) > 10000 {
 		t.prune(now)
 	}

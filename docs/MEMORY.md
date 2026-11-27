@@ -29,27 +29,70 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - Console serves **HTTPS by default** with an auto-generated self-signed ECDSA cert (10 years,
   `certificates/` in the data dir). Agents **pin its SHA-256 fingerprint** (`--fingerprint`, or
   TOFU on first contact, stored in `agent.json`). Rotating the cert means re-enrolling agents.
-  Plain HTTP only with `--insecure-dev`.
+  Plain HTTP only with `--insecure-dev`, except the Chromebook endpoints on :8080 (see ChromeOS).
 - Operators: bcrypt passwords, server-side sessions (token stored as SHA-256), cookie `HttpOnly` +
   `SameSite=Strict`. CSRF: mutations must come from the same Origin and carry a JSON body.
 - First run creates `admin` with a random password printed once. CLI: `user add|passwd`,
-  `token create`.
-- Enrollment tokens are **reusable until expiry or revoke** (one token per room deployment) and
-  stored hashed. A device token is issued at registration and stored hashed.
+  `setup-commands`.
+- **Reassigning accounts (2026-11-27):** no roles are added; any operator can **rename** any account,
+  including `admin` (`PATCH /api/users/{id}`), and **reset another operator's password**
+  (`POST /api/users/{id}/password`).
+  - **Your own password:** it still goes through `/api/me/password`, which asks for the current one.
+  - **Renaming:** sessions follow `users.id`, so they survive a rename. Past audit entries keep the old name,
+    and the rename is audited as RENAME_USER `renamed from <old>`.
+  - **First-run password file:** it is removed once its password logs in **no** account
+    (`CleanupInitialPassword`). Checking every account, not just `admin`, means a rename can't leave the file
+    behind or delete it early. `OnCredentialsChanged` runs this after any change, reset or rename.
+- **Open enrollment (2026-11-27, replaces enrollment tokens):** any agent may `POST /api/agent/register`
+  with no token. It lands **pending** and can do nothing until an operator approves it. Approval is the
+  gate. Why: the user wanted the setup to be just "curl the installer". The token added a create-and-copy step
+  per room and protected nothing the approval step doesn't. Guards on the now-open endpoint:
+  - **10 registrations / 5 min per IP**: every attempt counts, using `auth.Throttle`; over the limit → 429.
+  - **`device.MaxPending` = 500**: a new machine over the cap gets 503; known machines still re-register.
+  - **Block list** (`blocked_machines`, migration 0005): Reject or Remove+block deletes the device and
+    blocks its `machine_id` (403 on register). Unblock is in Settings. This replaces "revoke the token
+    to keep a machine out".
+
+  The `enrollment_tokens` table is left unused (no down-migration). `--enroll-token` and the
+  `enrollment_token` JSON field are accepted and ignored, so old scripts and agents keep working.
+- A device token is issued at registration and stored hashed.
 - Re-registration of the same `machine_id` **rotates the token and resets approval** (keeps name and
-  room), so a copied machine id plus an enrollment token can't silently take over an approved device.
-- Removing a device revokes its token. If its agent still holds a valid enrollment token it
-  re-enrolls as pending, so **revoke the token to keep a machine out**.
-- **One-line setup** (2026-11-22): clients paste a line from Settings → New token that fetches
-  `/install/{token}.sh|.ps1` (public, token checked read-only, fetch audited as INSTALL_SCRIPT_FETCHED).
+  room), so a copied machine id can't silently take over an approved device. At worst it sends the
+  device back to pending (a nuisance an operator can see, not a takeover).
+- Removing a device without blocking revokes its token; its agent re-registers as pending.
+- **One-line setup** (2026-11-22, tokenless since 2026-11-27): clients paste a line from Settings → Add devices that fetches
+  `/install/linux.sh` or `/install/windows.ps1` (public, fetch audited as INSTALL_SCRIPT_FETCHED).
   Trust for the bootstrap download comes from the pasted line itself: `curl --pinnedpubkey sha256//<SPKI>`
   on Linux, and a `ServerCertificateValidationCallback` comparing the cert SHA-256 on Windows PowerShell 5.1
   (PS 7 ignores that callback, so it fails closed). The script embeds the SHA-256 of the agent binaries and
-  then calls the unchanged `install --server --enroll-token --fingerprint`. The binaries come from
+  then calls `install --server --fingerprint`. The binaries come from
   `agents_dir` (default: the console executable's dir = the `make dist` layout); they are not embedded, which keeps
   the console small. Rejected: `-k` without a pin (a LAN MITM could serve a script that runs as root).
 - Discovery beacons (UDP 8081) only provide an address. A pinned fingerprint protects against a
-  rogue console, and the enrollment token protects against rogue agents.
+  rogue console, and operator approval protects against rogue agents.
+
+## Landing page (2026-11-27)
+- `GET /` (exact) shows a public, server-rendered landing page to anyone **without** an operator session
+  (`internal/server/landing.go`). With a valid session, `/` is the operator UI. `/login` always serves the
+  SPA, and logout navigates to `/`. Why: so the product (branding, features, setup steps) can be previewed
+  and promoted, and the root doubles as a setup hub.
+- The setup section uses live data: the pinned Linux/Windows one-liners built for the visitor's Host, the
+  Chromebook link and the certificate fingerprint. The page stays **HTTPS-only** (:8080 `/` still
+  redirects), because a page served over HTTP could have its pin swapped on the LAN.
+- The landing follows the **Obsidian** design system (obsidian-ui skill): tokens, Inter and the icon sprite are
+  copied into `internal/server/landing/` and served at `/brand/`. The page uses no inline styles or scripts,
+  so the CSP is unchanged. Brand mark: `/brand/logo.svg` (also the SPA favicon).
+- **All pages use Obsidian (2026-11-27).** `internal/server/landing/` is the single source, served at `/brand/`.
+  - **Operator SPA:** links `/brand/obsidian-tokens.css`, `fonts.css` and `theme.js` from `web/index.html`, and
+    does not copy them. Its short variables (`--bg`, `--primary`, …) are aliases of the Obsidian tokens, so pages
+    didn't need any markup changes.
+  - **Light/dark:** follows a toggle, not the OS. The choice is shared across pages via `localStorage.theme`
+    (`ThemeToggle` in `web/src/components/ui.tsx` uses the same contract as `theme-toggle.js`).
+  - **Chromebook setup page:** uses `/brand/setup.css`. `/brand/` is also served on :8080, since it contains
+    public static files only.
+  - **Extension pages:** they can't load console assets, so `blocked.html` inlines the dark tokens. `lock.html`
+  stays black on purpose.
+- The product preview is an HTML/CSS mock with sample data, not a screenshot, so it is sharp and themed.
 
 ## Behaviour defaults (PRD left them open)
 - Heartbeat every 5 s. **Offline** after 15 s with no heartbeat (sweep every 5 s) or when the
@@ -115,6 +158,18 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   instead of a POST endpoint, so input is accepted **only from the connection that owns the
   session**. One controller per device; the session ends when the viewer closes, the agent
   disconnects, or after 10 min idle. Audited as REMOTE_SESSION_STARTED/ENDED (with duration).
+- **Live wall (2026-11-27):** screen capture is **desired state on the agent**, like lock. The supervisor keeps
+  the requested `ScreenParams` and re-sends `screen.start` to every helper that starts. A wall opened before
+  students log in, a logout/login, or a crashed helper therefore resumes with no reload.
+  - With no helper, `screen.start` still returns OK and the viewer sees a reason ("No user logged in…") as
+    `screen.info.error`. A helper exiting mid-stream sends "Desktop helper restarting…", so a frozen frame never
+    looks live.
+  - **Heartbeat:** agents (native and Chromebook) send a full frame at least every **10 s** even when idle. This
+    repaints dropped tiles and lets the UI tell idle from dead. The UI shows a LIVE dot, or "Not updating · N s"
+    after **25 s** without a frame, and then requests a keyframe.
+  - **Console:** `syncCapture` serializes screen.start/stop per device and sends the state as it is at send time.
+    Before, a stop and a start from separate goroutines (a wall switching pages) could arrive in the wrong order.
+    `TestScreenViewerSwapEndsCapturing` guards this, but it doesn't reliably reproduce the old race.
 - Keys are sent as physical `KeyboardEvent.code` and mapped to Windows VK / X11 keysym tables in
   `platform/keymap.go`. The client's own keyboard layout decides the character.
 
@@ -124,9 +179,38 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   only `proctornode`. Bad credentials are detected by probing an authenticated endpoint for 401,
   because the browser hides handshake status codes.
 - v1 capabilities: monitoring, tabs as processes, lock (fullscreen window, weak), downloads to
-  `Downloads/ProctorNode` (no SHA-256 check is possible), URL policy. No power, screen or input.
-- TLS trust comes from the admin pushing `console.crt` as a CA via Google Admin; there's no
-  fingerprint pinning in the browser.
+  `Downloads/ProctorNode` (no SHA-256 check is possible), URL policy. No power or input.
+- **Screen (0.2.0, 2026-11-27): active tab only**, via `chrome.tabs.captureVisibleTab`. Why: there's no prompt
+  and it works on managed and unmanaged devices. `desktopCapture` shows the whole screen but needs a share
+  dialog every session, which a student can cancel. The whole frame is sent as **one tile at (0,0)** in the usual
+  `FrameHeader`, so the console and web UI need no change. It runs at ≤2 fps (Chrome's limit is 2 captures/s),
+  and a frame whose dataURL hasn't changed is skipped unless a keyframe is pending. On `chrome://` pages or apps,
+  `screen.info.error` is set and clears by itself.
+- **Site blocking (0.2.0, 2026-11-27):** while an exam is **Running** (`policy.active`), the extension
+  installs declarativeNetRequest dynamic rules. Allow-list: redirect every main_frame to `blocked.html?host=`,
+  block sub_frames, and add priority-2 allow rules for the globs plus the console host. Block-list: redirect and
+  block the listed globs. Only page loads are judged, so CDNs keep working. Wildcards in the rules match host
+  characters only (`[^/?#@:]`), so `*.x.com` can't match a path. Tabs already open on bad hosts are
+  redirected by the 5 s policy check. A tab sitting on `blocked.html?host=X` counts as a violation on X, so
+  attempts still alert. Rules persist in Chrome, so `start()` reconciles them with the stored policy.
+  Known holes: incognito/guest windows (the extension isn't there) and removing an unpacked extension. Fix
+  these with Admin policy (see `extension/README.md`).
+- Managed Chromebooks: TLS trust comes from the admin pushing `console.crt` as a CA via Google Admin;
+  there's no fingerprint pinning in the browser.
+- **Unmanaged Chromebooks, no Google Admin (2026-11-27):** open `http://<console>:8080/chromebook`
+  and download `/install/chromebook.zip`. The zip is the embedded extension (`extension/embed.go`) plus a
+  `config.json` with `server_url` = `http://<Host>`. Then Developer mode → Load unpacked.
+  `chromeapi.js` uses the managed policy if it sets `server_url`, else the bundled `config.json`.
+  - Why plain HTTP: a browser can't pin a self-signed cert, and the current cert isn't a CA. Importing
+    it on each Chromebook may be refused, and changing it would force every agent to re-enroll. The user
+    chose HTTP for simplicity. The :8080 listener (`server.PlainHandler`) serves **only** `/chromebook`,
+    the zip, `/brand/` (public theme assets) and `/api/agent/{register,ws,transfers}`; everything else redirects to HTTPS, so operator
+    logins never go over HTTP. On the HTTPS port, `/chromebook` redirects to :8080.
+  - Accepted costs: Chromebook traffic (device token, tabs, files) is cleartext on the LAN, and a student
+    can remove an unpacked extension (the device then shows offline).
+  - Why there's no `.crx` download: unmanaged Chrome refuses CRX installs from websites.
+- `csrfGuard` skips the Origin check for `/api/agent/*`. Agents use device tokens, not cookies, and the
+  extension's POST carries `Origin: chrome-extension://…`.
 
 ## Proctoring (4)
 - Lifecycle: preparing → ready → running → finishing → completed, plus ready → preparing. Status
@@ -138,7 +222,8 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - Policy: case-insensitive process-name globs; `chrome` also matches `chrome.exe`. **Allowlist only
   judges processes owned by the logged-in user** (no false alarms from system services). The agent
   reports **new** violations only, and again if an app is closed and reopened. **Alerts only, never
-  kill.** On ChromeOS the rules are URL host globs over open tabs.
+  kill.** On ChromeOS the rules are URL host globs over open tabs, and since 0.2.0 they are also
+  **blocked** while the exam runs. Blocking a page is low-risk, unlike killing a process, which could lose work.
 - Readiness = online and helper running (ChromeOS exempt) and |clock skew| ≤ 5 s and policy confirmed
   and exam files done.
 
@@ -167,7 +252,7 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - Multi-monitor selection, clipboard, session recording (PRD §8 "Later").
 - Killing processes: alerts only; automatic kills risk damage mid-exam.
 - Wake-on-LAN, mDNS discovery, GoReleaser/CI.
-- ChromeOS screen capture: needs admin policy plus an offscreen document; spike first.
+- ChromeOS full-desktop capture (Android apps, Files): would need `desktopCapture` and a share prompt. Deferred; tab capture is enough for now.
 - **Code signing: required before a wide Windows rollout.** A keyboard hook plus a service spawning
   processes looks like malware to AV and SmartScreen.
 - Lock does not block Ctrl+Alt+Del or a TTY switch. It's a deterrent by design.

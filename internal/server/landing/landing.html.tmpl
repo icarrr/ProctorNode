@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProctorNode</title>
+<meta name="description" content="Monitor, lock and proctor every exam-room computer from one console on your own network. Windows, Linux and Chromebook.">
+<meta property="og:title" content="ProctorNode — run every exam-room computer from one screen">
+<meta property="og:description" content="Live monitoring, screen wall, lock screens, file delivery and exam rules for Windows, Linux and Chromebook. Runs on your LAN, no cloud.">
+<link rel="icon" href="/brand/logo.svg" type="image/svg+xml">
+<link rel="preload" href="/brand/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/brand/theme.js"></script>
+<link rel="stylesheet" href="/brand/obsidian-tokens.css">
+<link rel="stylesheet" href="/brand/fonts.css">
+<link rel="stylesheet" href="/brand/landing.css">
+<script src="/brand/theme-toggle.js" defer></script>
+<script src="/brand/landing.js" defer></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/brand/logo.svg" alt="" width="30" height="30">ProctorNode</a>
+    <nav class="nav" aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#setup">Set up</a>
+    </nav>
+    <span class="spacer"></span>
+    <button type="button" class="icon-btn" data-theme-toggle hidden><svg aria-hidden="true"><use href="/brand/icons.svg#moon"/></svg></button>
+    <a class="btn btn-sm" href="/login"><svg aria-hidden="true"><use href="/brand/icons.svg#user"/></svg><span class="login-text">Operator login</span></a>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <span class="eyebrow"><svg aria-hidden="true"><use href="/brand/icons.svg#wifi"/></svg>Runs on your own network · no cloud, no accounts</span>
+      <h1>Run every exam-room computer from <span class="grad">one screen</span></h1>
+      <p class="lead">ProctorNode lets a proctor watch, lock and prepare a whole room of Windows, Linux and Chromebook machines, and flags the apps and websites that don't belong in the exam.</p>
+      <div class="cta">
+        <a class="btn" href="#setup">Set up a device<svg aria-hidden="true"><use href="/brand/icons.svg#arrow-right"/></svg></a>
+        <a class="btn-ghost" href="/login">Operator login</a>
+      </div>
+      <div class="platforms">
+        <span><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg>Windows</span>
+        <span><svg aria-hidden="true"><use href="/brand/icons.svg#terminal"/></svg>Linux (Xorg)</span>
+        <span><svg aria-hidden="true"><use href="/brand/icons.svg#laptop"/></svg>Chromebook</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="preview" aria-label="Product preview">
+    <div class="wrap">
+      <div class="frame" role="img" aria-label="Preview of the ProctorNode console with sample devices">
+        <div class="frame-bar">
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span class="addr">{{.Address}} — Dashboard</span>
+        </div>
+        <div class="frame-body">
+          <div class="kpis">
+            <div class="kpi"><div class="label">Devices</div><div class="value">32</div></div>
+            <div class="kpi ok"><div class="label">Online</div><div class="value">29</div></div>
+            <div class="kpi warn"><div class="label">Warning</div><div class="value">1</div></div>
+            <div class="kpi bad"><div class="label">Offline</div><div class="value">2</div></div>
+          </div>
+          <div class="pending-row">
+            <span class="badge accent"><span class="dot"></span>New</span>
+            <span class="grow"><strong>LAB-B-17</strong> · Windows 11 · 192.168.10.57 is waiting for approval</span>
+            <span class="btn btn-sm">Approve</span>
+          </div>
+          <div class="room-head"><strong>Room A · Mathematics final</strong><span class="muted">Exam running · 00:42:10</span></div>
+          <div class="tiles">
+            <div class="tile">
+              <div class="top"><span class="name">LAB-A-01</span><span class="badge ok"><span class="dot"></span>Online</span></div>
+              <div class="screen"><svg aria-hidden="true"><use href="/brand/icons.svg#monitor"/></svg></div>
+              <div class="meter"><div class="row"><span>CPU</span><span>24%</span></div><div class="track"><div class="fill w24"></div></div></div>
+            </div>
+            <div class="tile">
+              <div class="top"><span class="name">LAB-A-02</span><span class="badge warn"><span class="dot"></span>Warning</span></div>
+              <div class="screen"><svg aria-hidden="true"><use href="/brand/icons.svg#alert"/></svg></div>
+              <div class="meter"><div class="row"><span>CPU</span><span>93%</span></div><div class="track"><div class="fill hot w93"></div></div></div>
+            </div>
+            <div class="tile">
+              <div class="top"><span class="name">LAB-A-03</span><span class="badge ok"><span class="dot"></span>Online</span></div>
+              <div class="screen locked"><svg aria-hidden="true"><use href="/brand/icons.svg#lock"/></svg></div>
+              <div class="meter"><div class="row"><span>CPU</span><span>12%</span></div><div class="track"><div class="fill w12"></div></div></div>
+            </div>
+            <div class="tile">
+              <div class="top"><span class="name">CB-A-04</span><span class="badge idle"><span class="dot"></span>Offline</span></div>
+              <div class="screen"><svg aria-hidden="true"><use href="/brand/icons.svg#laptop"/></svg></div>
+              <div class="meter"><div class="row"><span>CPU</span><span>38%</span></div><div class="track"><div class="fill w38"></div></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="features">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">Features</span>
+        <h2>Everything a proctor needs, nothing in the cloud</h2>
+        <p>One small console on the proctor's PC. One small agent on each client. They talk only over your LAN.</p>
+      </div>
+      <div class="cards">
+        <article class="card">
+          <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#pulse"/></svg></span>
+          <h3>Live monitoring</h3>
+          <p>Online, warning and offline at a glance, with CPU, memory and disk for every machine, grouped by room.</p>
+        </article>
+        <article class="card">
+          <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#eye"/></svg></span>
+          <h3>Screen wall and remote control</h3>
+          <p>Watch a whole room's screens, open one full size, and take over the mouse and keyboard when a student needs help.</p>
+        </article>
+        <article class="card">
+          <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#lock"/></svg></span>
+          <h3>Lock screens</h3>
+          <p>Lock one machine or a whole room with a message, and it stays locked after a reboot until you unlock it.</p>
+        </article>
+        <article class="card">
+          <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#file"/></svg></span>
+          <h3>File delivery</h3>
+          <p>Drop exam files onto a room. Downloads resume, checksums are verified, and offline machines get them when they reconnect.</p>
+        </article>
+        <article class="card">
+          <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#shield"/></svg></span>
+          <h3>Exam mode</h3>
+          <p>Prepare, start and finish an exam per room. App and website rules raise alerts when a student opens something not allowed.</p>
+        </article>
+        <article class="card">
+          <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#list"/></svg></span>
+          <h3>Audit log</h3>
+          <p>Every approval, lock, file and remote session is recorded with who did it and when.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="how">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">How it works</span>
+        <h2>From zero to a running exam in three steps</h2>
+      </div>
+      <div class="steps">
+        <article class="card step">
+          <span class="num">1</span>
+          <h3>Start the console</h3>
+          <p>Run one program on the proctor's PC. It creates its own certificate and an admin account on first start.</p>
+        </article>
+        <article class="card step">
+          <span class="num">2</span>
+          <h3>Paste one line on each client</h3>
+          <p>No tokens or configuration. Each machine downloads the agent from the console and shows up as a new device.</p>
+        </article>
+        <article class="card step">
+          <span class="num">3</span>
+          <h3>Approve and proctor</h3>
+          <p>Approve each device, put it in a room, and run the exam. Unapproved machines can't do anything.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="setup">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">Set up a device</span>
+        <h2>Add a computer to this console</h2>
+        <p>Run the line for your system on the client. The commands below point at <span class="mono">{{.Address}}</span> and only trust this console's certificate.</p>
+      </div>
+      <div class="setup">
+        {{if .Missing}}
+        <div class="alert-box"><svg aria-hidden="true"><use href="/brand/icons.svg#alert"/></svg><span>This console has no {{.Missing}} agent build next to it yet, so that setup will fail until the operator adds it.</span></div>
+        {{end}}
+        {{with .Setup}}
+        <article class="card">
+          <div class="card-top">
+            <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#terminal"/></svg></span>
+            <h3 class="grow">Linux</h3>
+            <span class="badge idle">Terminal, as a sudo user</span>
+          </div>
+          <div class="cmd">
+            <pre id="cmd-linux" class="has-copy">{{.Linux}}</pre>
+            <button type="button" class="btn-ghost btn-sm copy" data-copy="cmd-linux" hidden><svg aria-hidden="true"><use href="/brand/icons.svg#copy"/></svg><span class="copy-label">Copy</span></button>
+          </div>
+        </article>
+        <article class="card">
+          <div class="card-top">
+            <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg></span>
+            <h3 class="grow">Windows</h3>
+            <span class="badge idle">Windows PowerShell as Administrator</span>
+          </div>
+          <div class="cmd">
+            <pre id="cmd-windows" class="has-copy">{{.Windows}}</pre>
+            <button type="button" class="btn-ghost btn-sm copy" data-copy="cmd-windows" hidden><svg aria-hidden="true"><use href="/brand/icons.svg#copy"/></svg><span class="copy-label">Copy</span></button>
+          </div>
+          <p class="note">Use the built-in Windows PowerShell 5.1, not PowerShell 7.</p>
+        </article>
+        {{end}}
+        {{if .Chromebook}}
+        <article class="card">
+          <div class="card-top">
+            <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#laptop"/></svg></span>
+            <h3 class="grow">Chromebook</h3>
+            <a class="btn btn-sm" href="{{.Chromebook}}">Open Chromebook setup<svg aria-hidden="true"><use href="/brand/icons.svg#arrow-right"/></svg></a>
+          </div>
+          <p class="note">On the Chromebook, open <span class="mono">{{.Chromebook}}</span>, download the agent and load it with Developer mode → Load unpacked. No Google Admin needed.</p>
+        </article>
+        {{end}}
+        <p class="approve-note"><svg aria-hidden="true"><use href="/brand/icons.svg#check"/></svg>New devices wait until an operator approves them in the console.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="row">
+      <a class="brand" href="/"><img src="/brand/logo.svg" alt="" width="24" height="24">ProctorNode</a>
+      <span>Version {{.Version}} · runs on your LAN, no data leaves your network</span>
+    </div>
+    {{if .Fingerprint}}<div class="fp">Certificate fingerprint (SHA-256): {{.Fingerprint}}</div>{{end}}
+  </div>
+</footer>
+</body>
+</html>

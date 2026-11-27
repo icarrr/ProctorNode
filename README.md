@@ -16,8 +16,9 @@ ProctorNode has three parts:
 
 The basic workflow:
 
-1. Start the console on the operator PC.
-2. Create an enrollment token and install the agent on each client.
+1. Start the console on the operator PC. Its address (e.g. `https://192.168.10.10:8443`) shows a
+   public landing page with the product overview and live setup steps; operators sign in at `/login`.
+2. Paste the one-line setup on each client (no token needed).
 3. Approve the new devices in the web UI and put them in rooms.
 4. Monitor, control, send files, watch screens, and run exams.
 
@@ -120,26 +121,23 @@ make web build
 # 3. Open https://localhost:8443, accept the self-signed certificate, and
 #    log in as admin (see "Default login" below).
 
-# 4. Create an enrollment token (terminal 2). You can also use Settings → New token.
-./bin/proctornode-console token create --data-dir .dev/console --label "Local test"
-
-# 5. Start an agent with the token and the fingerprint from step 2.
+# 4. Start an agent with the fingerprint from step 2 (terminal 2). No token needed.
 ./bin/proctornode-agent run --data-dir .dev/agent \
-  --server https://localhost:8443 --enroll-token <token> --fingerprint <fingerprint>
+  --server https://localhost:8443 --fingerprint <fingerprint>
 
-# 6. In the web UI, approve the device under "New devices waiting for approval".
+# 5. In the web UI, approve the device under "New devices waiting for approval".
 
-# 7. Optional: see what this machine's desktop supports.
+# 6. Optional: see what this machine's desktop supports.
 ./bin/proctornode-agent selftest
 ```
 
-`make run` does step 2. `make run-agent TOKEN=<token>` does step 5, against
+`make run` does step 2. `make run-agent` does step 4, against
 `https://localhost:8443` and without `--fingerprint`, so the agent trusts the first
 certificate it sees. For plain HTTP during development, start the console with
 `--insecure-dev` (it serves on `http://localhost:8080`) and give the agent
 `--server http://localhost:8080`.
 
-To try the one-line setup from **Settings → New token** locally, run `make dist` first and start
+To try the one-line setup from **Settings → Add devices** locally, run `make dist` first and start
 the console with `--agents-dir dist`, so it has agent binaries to serve.
 
 On macOS the agent supports monitoring, processes and file transfer only. Lock, screen
@@ -166,6 +164,8 @@ running the console:
 
 Change the password after the first login, under **Settings → Your password**, or with
 `proctornode-console user passwd admin`. The file is deleted once the password has changed.
+To hand the account to a named person, rename `admin` under **Settings → Operators**; the
+password stays the same until it is changed.
 If you lose the password, stop the console and run `proctornode-console user passwd admin`;
 add `--data-dir DIR` if the console uses one.
 
@@ -176,21 +176,21 @@ add `--data-dir DIR` if the console uses one.
 1. Put the agent binaries next to the console executable. A `make dist` release already has
    this layout: `proctornode-agent-linux-amd64`, `proctornode-agent-windows-amd64.exe`, and so on.
    To use another folder, set `--agents-dir DIR` or `agents_dir:` in `config.yaml`.
-2. In the console, open **Settings → New token**. The dialog shows one line for Linux and one for
-   Windows, each with a Copy button. One token can enroll many devices until it expires or is revoked.
-   From a terminal, `proctornode-console token create --label "Room A" --ttl-hours 24` prints the
-   same lines (add `--server https://<ip>:8443` if the guessed address is wrong).
+2. In the console, open **Settings → Add devices**. It shows one line for Linux and one for
+   Windows, each with a Copy button. The lines contain no secret and work for any number of
+   clients. From a terminal, `proctornode-console setup-commands` prints the same lines (add
+   `--server https://<ip>:8443` if the guessed address is wrong).
 3. Paste the line on each client. On Linux run it as a user with `sudo`; on Windows run it in
    **Windows PowerShell as Administrator** (PowerShell 7 is not supported):
 
    ```bash
    # Linux
-   curl -fsSk --pinnedpubkey 'sha256//<pin>' https://192.168.10.10:8443/install/<token>.sh | sudo sh
+   curl -fsSk --pinnedpubkey 'sha256//<pin>' https://192.168.10.10:8443/install/linux.sh | sudo sh
    ```
 
    ```powershell
    # Windows (shortened here; copy the full line from the console)
-   [Net.ServicePointManager]::ServerCertificateValidationCallback={…-eq '<fingerprint>'};iex (iwr -useb https://192.168.10.10:8443/install/<token>.ps1).Content
+   [Net.ServicePointManager]::ServerCertificateValidationCallback={…-eq '<fingerprint>'};iex (iwr -useb https://192.168.10.10:8443/install/windows.ps1).Content
    ```
 
    The script downloads the agent from the console, checks its SHA-256, and installs and starts the
@@ -198,12 +198,18 @@ add `--data-dir DIR` if the console uses one.
    only this console's certificate (`-k` only skips the CA check; the pin is still enforced), so
    a fake server on the LAN can't serve a different script.
 
+   The device then appears on the Dashboard under **New devices waiting for approval**. Only an
+   operator can approve it (and give it a name and room) or **Reject** it, which blocks that
+   machine from registering again. Blocked machines are listed in Settings, where you can unblock them.
+
    **Manual install** (offline, or no `curl`): copy the agent binary to the client, then run
-   `proctornode-agent install --server https://192.168.10.10:8443 --enroll-token <token> --fingerprint <fingerprint>`.
+   `proctornode-agent install --server https://192.168.10.10:8443 --fingerprint <fingerprint>`.
    To have the agent find the console by LAN discovery, leave out `--server`. On Windows,
    `deployments/windows/install-agent.ps1` does the same from a local binary.
-4. For Chromebooks, see [`extension/README.md`](extension/README.md). The extension is
-   force-installed through Google Admin.
+4. For Chromebooks, open the address shown under **Settings → Add devices → Chromebook**
+   (`http://<console-ip>:8080/chromebook`) in the Chromebook's browser. Download the agent and
+   load it with Developer mode → Load unpacked. No Google Admin is needed. Chromebooks use plain HTTP;
+   see [`extension/README.md`](extension/README.md) for the trade-offs and the Google Admin route.
 5. Approve each device under **New devices waiting for approval**, and give it a name and room.
 
 ### Running an exam
@@ -239,7 +245,7 @@ Command-line flags override the file:
 | Program | Flags |
 |---|---|
 | `proctornode-console` | `--data-dir`, `--listen`, `--insecure-dev`, `--agents-dir`, `-v` |
-| `proctornode-agent` | `--server`, `--enroll-token`, `--fingerprint`, `--data-dir`, `--files-dir`, `--discovery-port`, `-v` |
+| `proctornode-agent` | `--server`, `--fingerprint`, `--data-dir`, `--files-dir`, `--discovery-port`, `-v` |
 
 The agent stores the flags given at `install` in `agent.json` in its data directory, so the
 service needs no arguments. ProctorNode reads no environment variables of its own.
@@ -250,14 +256,14 @@ service needs no arguments. ProctorNode reads no environment variables of its ow
 | Agent | `C:\ProgramData\ProctorNode` (Windows), `/var/lib/proctornode` (Linux) | `agent.json`, `logs/` |
 | Received files | `Public Documents\ProctorNode` (Windows), `/var/lib/proctornode/files` (Linux) | files sent from the console; change with `--files-dir` |
 
-Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect), UDP 8081 (discovery).
+Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect to HTTPS, plus Chromebook setup and agent endpoints), UDP 8081 (discovery).
 
 ## Deployment
 
 - **Console:** copy `proctornode-console` to the operator PC and run it. To run it as a service
   on Linux, use `deployments/linux/proctornode-console.service`, which keeps data in
   `/var/lib/proctornode-console`.
-- **Agents:** paste the setup line from **Settings → New token** (see [Enrolling clients](#enrolling-clients)),
+- **Agents:** paste the setup line from **Settings → Add devices** (see [Enrolling clients](#enrolling-clients)),
   or run `proctornode-agent install …` by hand. It registers a Windows service or
   a systemd unit. Other commands: `uninstall`, `start`, `stop`, `status`, and `run` (foreground).
 - **Chromebooks:** see [`extension/README.md`](extension/README.md).
@@ -279,8 +285,9 @@ Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect), UDP 8081 (discovery).
   - `proctornode-console backup --out FILE` writes an extra copy at any time, safely while the
     console runs;
   - to restore, stop the console and replace `proctornode.db` with a backup.
-- **Operators:** under **Settings → Operators** you can add and remove operator accounts and
-  change your own password. From the command line: `proctornode-console user add <name>` and
+- **Operators:** under **Settings → Operators** you can add, rename (including `admin`) and
+  remove operator accounts, and reset the password of an operator who forgot theirs. Change your
+  own password under **Settings → Your password**. From the command line: `proctornode-console user add <name>` and
   `proctornode-console user passwd <name>`. Every operator has full rights, and the audit log
   records who did what.
 
@@ -293,9 +300,11 @@ Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect), UDP 8081 (discovery).
 - **One-line setup:** the pasted line trusts only this console. curl checks the public-key pin, and
   Windows PowerShell checks the certificate hash. The script then checks the agent binary's SHA-256
   before installing it.
-- **Enrollment:** a token can enroll many devices until it expires or is revoked. New devices
-  wait for operator approval. If a known machine registers again, its device token is replaced
-  and it needs approval again. Enrollment and device tokens are stored only as hashes.
+- **Enrollment:** open: any machine that can reach the console may register, with no token. A new
+  device can do nothing until an operator approves it. If a known machine registers again, its
+  device token is replaced and it needs approval again, so a copied machine id can't take over an
+  approved device. Registration is limited to 10 per 5 minutes per IP, and at most 500 devices
+  may wait for approval. Rejecting a device blocks its machine id. Device tokens are stored only as hashes.
 - **Operators:** passwords use bcrypt. The session cookie is `HttpOnly` and `SameSite=Strict`, and
   requests that change data must come from the console's own origin with a JSON or binary body.
 - **Login protection:** after 5 failed logins from one IP address, that address is refused for
@@ -329,7 +338,7 @@ xvfb-run -s "-noreset -screen 0 1280x800x24" go test -tags desktoptest ./interna
 The extension's tests can also run against a live console:
 
 ```bash
-PN_LIVE_URL=http://localhost:8080 PN_LIVE_TOKEN=<token> npm --prefix extension test
+PN_LIVE_URL=http://localhost:8080 npm --prefix extension test
 ```
 
 `.github/workflows/ci.yml` defines three jobs:
@@ -354,7 +363,7 @@ internal/policy            exam application rules
 internal/exam              exam lifecycle and alerts
 internal/filetransfer      file library and transfer tracking
 internal/device            devices, rooms, live presence and status rules
-internal/auth, audit       operators, sessions, tokens, login throttling; audit log
+internal/auth, audit       operators, sessions, device tokens, throttling; audit log
 internal/discovery, tlspin LAN discovery beacon; certificate pinning
 internal/logging           log file rotation
 internal/database          SQLite, embedded migrations, backups
@@ -369,8 +378,8 @@ deployments/               systemd unit and Windows install script
 |---|---|
 | Login fails with the right password | After 5 failed attempts, your IP address is refused for 5 minutes; restarting the console clears this. If the password was changed, `initial-admin-password.txt` has been deleted: reset with `proctornode-console user passwd admin`. |
 | Device stays "Pending" | New devices need approval: **Dashboard → New devices waiting for approval → Approve**. |
-| Setup line: `curl: (90) … public key does not match pinned public key` | The console's certificate is not the one the line was made for, for example because `certificates/` was recreated. Create a new token and copy a fresh line. |
-| Setup script: "the console has no linux-amd64 agent binary" (or another platform) | Put the `proctornode-agent-<os>-<arch>` files from `make dist` next to the console executable, or start it with `--agents-dir`. The token dialog warns when binaries are missing. |
+| Setup line: `curl: (90) … public key does not match pinned public key` | The console's certificate is not the one the line was made for, for example because `certificates/` was recreated. Copy a fresh line from Settings → Add devices. |
+| Setup script: "the console has no linux-amd64 agent binary" (or another platform) | Put the `proctornode-agent-<os>-<arch>` files from `make dist` next to the console executable, or start it with `--agents-dir`. Settings → Add devices warns when binaries are missing. |
 | Windows setup line fails with a trust or SSL error | It ran in PowerShell 7, which ignores the certificate check in the line. Use **Windows PowerShell** (5.1) as Administrator. |
 | Agent log: "console certificate does not match the pinned fingerprint" | The `--fingerprint` given at install doesn't match the console's certificate, for example because the console's `certificates/` directory was recreated. Re-run `install` with the fingerprint the console prints. |
 | Lock shows "Lock pending" with a Wayland note | Lock, screen view and remote control need an Xorg session on Linux. Choose "Ubuntu on Xorg" at the login screen. |

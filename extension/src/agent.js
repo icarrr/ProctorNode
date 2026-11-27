@@ -1,6 +1,15 @@
-import { ACTION, CAPABILITIES, CODE, EVENT, PROTOCOL_VERSION, T, b64url, cleanName, decode, encode, evaluateTabs, fail, ok } from './protocol.js'
+import {
+  ACTION, CAPABILITIES, CODE, EVENT, PROTOCOL_VERSION, T, b64url, buildBlockRules, cleanName, decode, encode,
+  enforcing, evaluateTabs, fail, frameHeader, ok,
+} from './protocol.js'
 
-export const AGENT_VERSION = '0.1.0'
+export const AGENT_VERSION = '0.2.0'
+
+/** chrome.tabs.captureVisibleTab allows 2 calls per second. */
+const MIN_CAPTURE_MS = 550
+/** Send a frame at least this often, even unchanged: the console's sign the stream is alive. */
+export const REFRESH_MS = 10000
+const CAPTURE_ERROR = "Active window can't be captured (an app or a system page is in front)"
 
 /**
  * ChromeOS agent core. All Chrome APIs come in through `deps` so this file
@@ -8,11 +17,13 @@ export const AGENT_VERSION = '0.1.0'
  *
  *   storage  { managed(), get(keys), set(obj), remove(keys) }
  *   system   { cpu(), memory() }            chrome.system.* shapes
- *   tabs     { list() }                     chrome.tabs.Tab[]
+ *   tabs     { list(), redirect(tabId, host) } chrome.tabs.Tab[]
+ *   web      { enforce(rules), blockedUrl() } declarativeNetRequest dynamic rules
+ *   screen   { capture({width, quality}) → {bytes, width, height, key} }
  *   lock     { set(locked, message), isLocked() }
  *   downloads{ download({url, headers, filename}, onProgress) → Promise }
  *   device   { machineId(), hostname(), osVersion(), arch() }
- *   WebSocket, fetch, log, setTimeout, clearTimeout
+ *   WebSocket, fetch, log, setTimeout, clearTimeout, now() (optional, ms)
  */
 export class Agent {
   constructor(deps) {
@@ -29,12 +40,16 @@ export class Agent {
     this.activeViolations = new Set()
     this.current = []
     this.policyTimer = null
+    this.screen = null // { params, timer, seq, key, w, h, failed, keyframe }
   }
 
   start() {
     if (!this.stopped) return
     this.stopped = false
-    this.d.storage.get(['policy']).then((st) => (this.policy = st.policy || null))
+    this.d.storage.get(['policy']).then((st) => {
+      this.policy = st.policy || null
+      return this.applyBlocking() // dynamic rules outlive restarts: reconcile them
+    })
     this.connect()
     this.schedulePolicyCheck()
   }
@@ -47,13 +62,60 @@ export class Agent {
     }, 5000)
   }
 
-  /** Report hosts that newly break the policy; a closed and reopened tab alerts again. */
+  /**
+   * Report hosts that newly break the policy; a closed and reopened tab alerts
+   * again. While the exam runs, tabs that loaded before the block rules
+   * existed are sent to the blocked page.
+   */
   async checkPolicy() {
-    const found = evaluateTabs(this.policy, await this.d.tabs.list())
+    const open = await this.d.tabs.list()
+    // A tab on blocked.html?host=X is an attempt on X: judge it as that site.
+    const blocked = this.d.web.blockedUrl?.()
+    const judged = open.map((t) => {
+      if (!blocked || !String(t.url || '').startsWith(blocked + '?')) return t
+      const host = new URL(t.url).searchParams.get('host')
+      return host ? { ...t, url: 'https://' + host + '/', blockedPage: true } : t
+    })
+    const found = evaluateTabs(this.policy, judged)
     this.current = found.map((v) => v.name)
     const next = new Set(found.map((v) => v.kind + '|' + v.name))
     for (const v of found) if (!this.activeViolations.has(v.kind + '|' + v.name)) this.emit(EVENT.POLICY_VIOLATION, v)
     this.activeViolations = next
+    if (!enforcing(this.policy) || found.length === 0) return
+    const bad = new Set(found.map((v) => v.name))
+    const consoleHost = await this.consoleHost()
+    for (const t of judged) {
+      if (t.blockedPage) continue
+      let host
+      try {
+        host = new URL(t.url || '').hostname
+      } catch {
+        continue
+      }
+      if (!bad.has(host) || host === consoleHost) continue
+      try {
+        await this.d.tabs.redirect(t.id, host)
+      } catch (e) {
+        this.d.log('redirect failed:', e.message) // tab closed meanwhile
+      }
+    }
+  }
+
+  async consoleHost() {
+    try {
+      return new URL((await this.d.storage.managed()).server_url).hostname
+    } catch {
+      return ''
+    }
+  }
+
+  /** Site blocking follows the policy: on while the exam runs, off otherwise. */
+  async applyBlocking() {
+    try {
+      await this.d.web.enforce(buildBlockRules(this.policy, await this.consoleHost(), this.d.web.blockedUrl?.()))
+    } catch (e) {
+      this.d.log('site blocking failed:', e.message)
+    }
   }
 
   stop() {
@@ -61,6 +123,7 @@ export class Agent {
     this.d.clearTimeout(this.retryTimer)
     this.d.clearTimeout(this.hbTimer)
     this.d.clearTimeout(this.policyTimer)
+    this.stopScreen()
     this.ws?.close(1000, 'agent stopping')
     this.ws = null
   }
@@ -95,7 +158,7 @@ export class Agent {
         await this.d.storage.set({ server_url: server })
         st = { server_url: server }
       }
-      if (!st.device_id) st = await this.register(server, cfg.enrollment_token)
+      if (!st.device_id) st = await this.register(server)
       this.openSocket(server, st.device_id, st.device_token)
     } catch (e) {
       this.d.log('connect failed:', e.message)
@@ -105,13 +168,12 @@ export class Agent {
     }
   }
 
-  async register(server, enrollmentToken) {
-    if (!enrollmentToken) throw new Error('not enrolled and no enrollment_token in the managed policy')
+  /** Enrollment is open: the device registers as pending and an operator approves it. */
+  async register(server) {
     const res = await this.d.fetch(`${server}/api/agent/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        enrollment_token: enrollmentToken,
         machine_id: await this.d.device.machineId(),
         hostname: await this.d.device.hostname(),
         os: 'chromeos',
@@ -152,6 +214,7 @@ export class Agent {
     ws.onclose = async (ev) => {
       if (this.ws !== ws) return
       this.ws = null
+      this.stopScreen()
       this.d.clearTimeout(this.hbTimer)
       // "device removed", or a handshake refused for bad credentials (the
       // browser hides the HTTP status, so ask the console directly).
@@ -176,6 +239,10 @@ export class Agent {
 
   send(type, payload, id) {
     if (this.ws && this.ws.readyState === 1) this.ws.send(encode(type, payload, id))
+  }
+
+  sendBinary(bytes) {
+    if (this.ws && this.ws.readyState === 1) this.ws.send(bytes)
   }
 
   emit(kind, data) {
@@ -254,9 +321,19 @@ export class Agent {
           if (!this.policy || this.policy.exam_id !== p.exam_id) this.activeViolations = new Set()
           this.policy = p.exam_id ? p : null
           await this.d.storage.set({ policy: this.policy })
-          this.checkPolicy()
+          await this.applyBlocking()
+          this.checkPolicy().catch((e) => this.d.log('policy check failed:', e.message))
           return ok()
         }
+        case ACTION.SCREEN_START:
+          this.startScreen(cmd.params || {})
+          return ok()
+        case ACTION.SCREEN_STOP:
+          this.stopScreen()
+          return ok()
+        case ACTION.SCREEN_KEYFRAME:
+          if (this.screen) this.screen.keyframe = true
+          return ok()
         case ACTION.FILE_FETCH:
           return this.fetchFile(cmd.params || {}, server, id, token)
         default:
@@ -265,6 +342,71 @@ export class Agent {
     } catch (e) {
       return fail(CODE.ERROR, e.message)
     }
+  }
+
+  /** Starts capture, or changes its profile when already running. */
+  startScreen(params) {
+    const p = { width: params.width || 640, fps: params.fps || 2, quality: params.quality || 60 }
+    if (this.screen) {
+      this.screen.params = p
+      this.screen.keyframe = true
+      return
+    }
+    this.screen = { params: p, timer: null, seq: 0, key: null, w: 0, h: 0, failed: false, keyframe: true, sentAt: 0 }
+    this.scheduleCapture(0)
+  }
+
+  stopScreen() {
+    if (!this.screen) return
+    this.d.clearTimeout(this.screen.timer)
+    this.screen = null
+  }
+
+  scheduleCapture(delay) {
+    const sc = this.screen
+    if (!sc) return
+    sc.timer = this.d.setTimeout(async () => {
+      await this.captureTick()
+      if (this.screen === sc) this.scheduleCapture(Math.max(1000 / sc.params.fps, MIN_CAPTURE_MS))
+    }, delay)
+  }
+
+  /**
+   * One capture: the whole frame goes out as a single tile at (0,0). Frames
+   * identical to the previous one are skipped unless a keyframe is due.
+   */
+  async captureTick() {
+    const sc = this.screen
+    if (!sc) return
+    let shot
+    try {
+      shot = await this.d.screen.capture({ width: sc.params.width, quality: sc.params.quality })
+    } catch {
+      if (this.screen === sc && !sc.failed) {
+        sc.failed = true
+        sc.key = null
+        this.emit(EVENT.SCREEN_INFO, { width: sc.w, height: sc.h, error: CAPTURE_ERROR })
+      }
+      return
+    }
+    if (this.screen !== sc) return
+    if (sc.failed || shot.width !== sc.w || shot.height !== sc.h) {
+      sc.failed = false
+      sc.w = shot.width
+      sc.h = shot.height
+      sc.keyframe = true
+      this.emit(EVENT.SCREEN_INFO, { width: sc.w, height: sc.h })
+    }
+    const now = this.d.now ? this.d.now() : Date.now()
+    if (shot.key === sc.key && !sc.keyframe && now - sc.sentAt < REFRESH_MS) return
+    sc.key = shot.key
+    sc.keyframe = false
+    sc.sentAt = now
+    const header = frameHeader({ seq: ++sc.seq, w: sc.w, h: sc.h })
+    const frame = new Uint8Array(header.length + shot.bytes.length)
+    frame.set(header)
+    frame.set(shot.bytes, header.length)
+    this.sendBinary(frame)
   }
 
   /**

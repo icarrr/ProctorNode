@@ -108,21 +108,30 @@ func (a *Agent) dispatch(ctx context.Context, cmd protocol.Command) protocol.Res
 		if !caps.Screen {
 			return protocol.ResultError(protocol.CodeUnsupported, platform.ErrUnsupported)
 		}
-		var err error
+		if a.sup == nil {
+			return protocol.ResultError(protocol.CodeError, errors.New("desktop supervisor not running"))
+		}
 		switch cmd.Action {
 		case protocol.ActionScreenStart:
 			var p protocol.ScreenParams
 			if json.Unmarshal(cmd.Params, &p) != nil {
 				return protocol.ResultError(protocol.CodeBadRequest, errors.New("invalid screen.start params"))
 			}
-			err = a.toHelper(helperipc.TScreenStart, p)
+			// Desired state: accepted even with nobody logged in. The viewer
+			// sees why, and the stream starts by itself with the helper.
+			running, note, err := a.sup.SetScreen(&p)
+			if err != nil {
+				return protocol.ResultError(protocol.CodeError, err)
+			}
+			if !running && note != "" {
+				a.emit(protocol.EventScreenInfo, protocol.ScreenInfo{Error: note})
+			}
 		case protocol.ActionScreenStop:
-			err = a.toHelper(helperipc.TScreenStop, nil)
+			if _, _, err := a.sup.SetScreen(nil); err != nil {
+				return protocol.ResultError(protocol.CodeError, err)
+			}
 		default:
-			err = a.toHelper(helperipc.TKeyframe, nil)
-		}
-		if err != nil {
-			return protocol.ResultError(protocol.CodeError, err)
+			a.sup.Send(helperipc.TKeyframe, nil) // no helper: nothing to repaint
 		}
 		return protocol.ResultOK(nil)
 

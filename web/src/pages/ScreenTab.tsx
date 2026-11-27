@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { useScreens } from '../screen'
+import { STALE_MS, useScreens } from '../screen'
 import type { Device } from '../types'
-import { Empty } from '../components/ui'
+import { Empty, Freshness } from '../components/ui'
 
 const BUTTONS: Record<number, number> = { 0: 0, 1: 1, 2: 2 }
 
 /** Focus view of one screen with optional remote control (PRD §4–8). */
 export function ScreenTab({ device: d }: { device: Device }) {
-  const { attach, states, send, remote, connected } = useScreens([d.id], 'focus')
+  const { attach, states, send, remote, connected, ages } = useScreens([d.id], 'focus')
   const [fit, setFit] = useState(true)
   const [controlling, setControlling] = useState(false)
   const [notice, setNotice] = useState('')
@@ -114,7 +114,7 @@ export function ScreenTab({ device: d }: { device: Device }) {
         <canvas
           tabIndex={0}
           ref={(el) => {
-            canvas.current = el
+            if (el) canvas.current = el
             attach(d.id)(el)
           }}
           {...handlers}
@@ -122,6 +122,7 @@ export function ScreenTab({ device: d }: { device: Device }) {
         {(!d.online || st.error || !st.width) && (
           <div class="wall-overlay">{!d.online ? 'Device is offline' : st.error ?? 'Waiting for the screen…'}</div>
         )}
+        {d.online && !st.error && !!st.width && <Freshness age={ages[d.id]} stale={STALE_MS} />}
       </div>
       {controlling && <p class="hint">Ctrl+Alt+Del and some system shortcuts cannot be sent from a browser.</p>}
     </section>

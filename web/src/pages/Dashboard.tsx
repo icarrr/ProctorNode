@@ -3,7 +3,7 @@ import { api } from '../api'
 import { live, useLive } from '../live'
 import { byName, formatAgo, osLabel } from '../format'
 import type { Device, Room } from '../types'
-import { DeviceForm, Empty, LockBadge, Meter, Modal, StatusBadge, ViolationBadge } from '../components/ui'
+import { Confirm, DeviceForm, Empty, LockBadge, Meter, Modal, StatusBadge, ViolationBadge } from '../components/ui'
 import { BulkBar } from '../components/BulkBar'
 import { ActionDialog, type ActionDef } from '../actions'
 import { SendFileDialog } from '../components/files'
@@ -15,6 +15,7 @@ export function Dashboard() {
   const [query, setQuery] = useState('')
   const [roomFilter, setRoomFilter] = useState<string>('all')
   const [approving, setApproving] = useState<Device | null>(null)
+  const [rejecting, setRejecting] = useState<Device | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [running, setRunning] = useState<ActionDef | null>(null)
   const [sendingFile, setSendingFile] = useState<{ file?: FileItem; deviceIds?: string[]; roomId?: number } | null>(null)
@@ -95,7 +96,10 @@ export function Dashboard() {
                   <td>{osLabel(d.os, d.os_version)}</td>
                   <td class="mono">{d.ip}</td>
                   <td>{d.online ? <span class="badge badge-online">Online</span> : <span class="badge badge-offline">Offline</span>}</td>
-                  <td class="right">
+                  <td class="right nowrap">
+                    <button class="btn btn-small btn-danger-outline" onClick={() => setRejecting(d)}>
+                      Reject
+                    </button>{' '}
                     <button class="btn btn-primary btn-small" onClick={() => setApproving(d)}>
                       Approve
                     </button>
@@ -129,8 +133,8 @@ export function Dashboard() {
         <Empty>Loading devices…</Empty>
       ) : approved.length === 0 ? (
         <Empty>
-          No approved devices yet. Install the agent on a client with an enrollment token from{' '}
-          <a href="#/settings">Settings</a>, then approve it here.
+          No approved devices yet. Paste the setup line from <a href="#/settings">Settings → Add devices</a> on a
+          client, then approve it here.
         </Empty>
       ) : groups.length === 0 ? (
         <Empty>No devices match the filter.</Empty>
@@ -193,6 +197,18 @@ export function Dashboard() {
         <ActionDialog action={running} devices={selectedDevices} onClose={() => setRunning(null)} />
       )}
 
+      {rejecting && (
+        <Confirm
+          title={`Reject ${rejecting.hostname || rejecting.name}?`}
+          message="The device is removed and its machine is blocked, so its agent cannot register again. You can unblock it in Settings."
+          confirmLabel="Reject and block"
+          onClose={() => setRejecting(null)}
+          onConfirm={async () => {
+            await api.blockDevice(rejecting.id)
+            live.remove(rejecting.id)
+          }}
+        />
+      )}
       {approving && (
         <Modal title={`Approve ${approving.hostname || approving.name}`} onClose={() => setApproving(null)}>
           <p class="muted">

@@ -3,8 +3,26 @@
 
 const LOCK_URL = 'lock.html'
 
+/**
+ * Settings: the Google Admin policy when the Chromebook is managed, otherwise
+ * the config.json the console bundles into /install/chromebook.zip (Load
+ * unpacked on an unmanaged Chromebook).
+ */
+async function settings() {
+  let managed = {}
+  try {
+    managed = (await chrome.storage.managed.get(null)) || {}
+  } catch {}
+  if (managed.server_url) return managed
+  try {
+    const res = await fetch(chrome.runtime.getURL('config.json'))
+    if (res.ok) return { ...(await res.json()), ...managed }
+  } catch {}
+  return managed
+}
+
 export const storage = {
-  managed: () => chrome.storage.managed.get(null),
+  managed: settings,
   get: (keys) => chrome.storage.local.get(keys),
   set: (obj) => chrome.storage.local.set(obj),
   remove: (keys) => chrome.storage.local.remove(keys),
@@ -17,6 +35,39 @@ export const system = {
 
 export const tabs = {
   list: () => chrome.tabs.query({}),
+  /** Send a tab that was open before blocking started to the blocked page. */
+  redirect: (id, host) =>
+    chrome.tabs.update(id, { url: chrome.runtime.getURL('blocked.html') + '?host=' + encodeURIComponent(host) }),
+}
+
+/** Site blocking: replaces every dynamic rule with `rules` ([] clears them). */
+export const web = {
+  blockedUrl: () => chrome.runtime.getURL('blocked.html'),
+  async enforce(rules) {
+    const old = await chrome.declarativeNetRequest.getDynamicRules()
+    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: old.map((r) => r.id), addRules: rules })
+  },
+}
+
+/**
+ * Screen = the active tab of the last focused browser window, scaled to
+ * `width` and re-encoded as JPEG. Throws on pages Chrome won't capture
+ * (chrome://, other extensions) or when no browser window is open.
+ */
+export const screen = {
+  async capture({ width, quality }) {
+    const win = await chrome.windows.getLastFocused({ windowTypes: ['normal', 'popup'] })
+    const key = await chrome.tabs.captureVisibleTab(win.id, { format: 'jpeg', quality })
+    const src = await (await fetch(key)).blob()
+    const full = await createImageBitmap(src)
+    const w = Math.min(width || full.width, full.width)
+    const h = Math.max(1, Math.round((full.height * w) / full.width))
+    const canvas = new OffscreenCanvas(w, h)
+    canvas.getContext('2d').drawImage(full, 0, 0, w, h)
+    full.close()
+    const out = await canvas.convertToBlob({ type: 'image/jpeg', quality: (quality || 60) / 100 })
+    return { bytes: new Uint8Array(await out.arrayBuffer()), width: w, height: h, key }
+  },
 }
 
 /**

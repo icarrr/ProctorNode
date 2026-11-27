@@ -31,6 +31,7 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
   const { devices, rooms, loaded } = useLive()
   const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [blockOnRemove, setBlockOnRemove] = useState(true)
   const d = devices.get(id)
 
   if (!d) {
@@ -166,14 +167,18 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
           title={`Remove ${d.name}?`}
           message={
             <>
-              The device's credentials are revoked and it disappears from the console. If its agent still has a valid
-              enrollment token it will register again as a new pending device — revoke the token in Settings to keep it out.
+              The device's credentials are revoked and it disappears from the console. Without blocking, its agent
+              registers again as a new device waiting for approval.
+              <label class="radio" style={{ marginTop: ".75rem" }}>
+                <input type="checkbox" checked={blockOnRemove} onChange={(e) => setBlockOnRemove(e.currentTarget.checked)} />{' '}
+                Also block this machine (unblock later in Settings)
+              </label>
             </>
           }
           confirmLabel="Remove device"
           onClose={() => setRemoving(false)}
           onConfirm={async () => {
-            await api.deleteDevice(d.id)
+            await (blockOnRemove ? api.blockDevice(d.id) : api.deleteDevice(d.id))
             live.remove(d.id)
             location.hash = '#/'
           }}

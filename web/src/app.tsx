@@ -12,6 +12,7 @@ import { Files } from './pages/Files'
 import { ScreenWall } from './pages/ScreenWall'
 import { Exams } from './pages/Exams'
 import { ExamDetail } from './pages/ExamDetail'
+import { ME_CHANGED, ThemeToggle } from './components/ui'
 
 /** Hash routes: #/ · #/devices/:id · #/rooms · #/audit · #/settings */
 function useRoute(): string[] {
@@ -34,6 +35,10 @@ export function App() {
       setUser(null)
     })
     api.me().then(setUser, () => setUser(null))
+    // Settings renamed the signed-in operator: refresh the name in the top bar.
+    const refresh = () => api.me().then(setUser, () => {})
+    addEventListener(ME_CHANGED, refresh)
+    return () => removeEventListener(ME_CHANGED, refresh)
   }, [])
 
   useEffect(() => {
@@ -48,6 +53,8 @@ export function App() {
       onLogout={async () => {
         await api.logout().catch(() => {})
         live.stop()
+        // Back to the public landing page, which "/" shows without a session.
+        location.href = '/'
         setUser(null)
       }}
     />
@@ -84,26 +91,29 @@ function Shell({ user, onLogout }: { user: User; onLogout: () => void }) {
   return (
     <div class="shell">
       <header class="topbar">
-        <a class="brand" href="#/">
-          <span class="brand-mark" aria-hidden="true" />
-          ProctorNode
-        </a>
-        <nav class="nav">
-          {nav.map((n) => (
-            <a href={n.href} class={n.active ? 'active' : ''}>
-              {n.label}
-              {n.label === 'Dashboard' && pending > 0 && <span class="nav-count">{pending}</span>}
-            </a>
-          ))}
-        </nav>
-        <div class="topbar-right">
-          <span class={connected ? 'conn conn-ok' : 'conn conn-bad'} title={connected ? 'Live updates connected' : 'Reconnecting…'}>
-            {connected ? 'Live' : 'Reconnecting'}
-          </span>
-          <span class="user">{user.username}</span>
-          <button class="btn btn-small" onClick={onLogout}>
-            Log out
-          </button>
+        <div class="topbar-inner">
+          <a class="brand" href="#/">
+            <img src="/brand/logo.svg" alt="" width="30" height="30" />
+            ProctorNode
+          </a>
+          <nav class="nav">
+            {nav.map((n) => (
+              <a href={n.href} class={n.active ? 'active' : ''}>
+                {n.label}
+                {n.label === 'Dashboard' && pending > 0 && <span class="nav-count">{pending}</span>}
+              </a>
+            ))}
+          </nav>
+          <div class="topbar-right">
+            <span class={connected ? 'conn conn-ok' : 'conn conn-bad'} title={connected ? 'Live updates connected' : 'Reconnecting…'}>
+              {connected ? 'Live' : 'Reconnecting'}
+            </span>
+            <span class="user">{user.username}</span>
+            <ThemeToggle />
+            <button class="btn btn-small" onClick={onLogout}>
+              Log out
+            </button>
+          </div>
         </div>
       </header>
       <main class="main">{content}</main>

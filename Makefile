@@ -44,9 +44,9 @@ vet:
 run: build
 	./bin/proctornode-console --data-dir .dev/console
 
-## run-agent: local agent against `make run` (TOKEN=... required on first run)
+## run-agent: local agent against `make run` (approve it in the console)
 run-agent: build
-	./bin/proctornode-agent run --data-dir .dev/agent --server https://localhost:8443 $(if $(TOKEN),--enroll-token $(TOKEN))
+	./bin/proctornode-agent run --data-dir .dev/agent --server https://localhost:8443
 
 ## dist: release binaries named as in PRD §30
 dist: web

@@ -152,9 +152,6 @@ func (a *Agent) step(ctx context.Context) error {
 	client := a.httpClient(st)
 
 	if st.DeviceID == "" || st.DeviceToken == "" {
-		if st.EnrollmentToken == "" {
-			return errors.New("not enrolled and no enrollment token; run with --enroll-token")
-		}
 		if err := a.register(ctx, client, st); err != nil {
 			return fmt.Errorf("enroll: %w", err)
 		}
@@ -166,7 +163,7 @@ func (a *Agent) step(ctx context.Context) error {
 	err = a.connect(ctx, client, st)
 	if errors.Is(err, errUnauthorized) {
 		// Device was removed or re-registered elsewhere: drop credentials so
-		// the next attempt re-enrolls with the stored enrollment token.
+		// the next attempt registers again (as pending).
 		a.Log.Warn("console rejected device credentials; will re-enroll")
 		a.Store.Update(func(s *State) { s.DeviceID, s.DeviceToken = "", "" })
 	}
@@ -186,13 +183,12 @@ func (a *Agent) httpClient(st State) *http.Client {
 
 func (a *Agent) register(ctx context.Context, client *http.Client, st State) error {
 	body, _ := json.Marshal(map[string]string{
-		"enrollment_token": st.EnrollmentToken,
-		"machine_id":       a.sys.MachineID,
-		"hostname":         a.sys.Hostname,
-		"os":               a.sys.OS,
-		"os_version":       a.sys.OSVersion,
-		"arch":             a.sys.Arch,
-		"agent_type":       "native",
+		"machine_id": a.sys.MachineID,
+		"hostname":   a.sys.Hostname,
+		"os":         a.sys.OS,
+		"os_version": a.sys.OSVersion,
+		"arch":       a.sys.Arch,
+		"agent_type": "native",
 	})
 	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(st.ServerURL, "/")+"/api/agent/register", bytes.NewReader(body))
 	if err != nil {
@@ -262,7 +258,7 @@ func (a *Agent) connect(ctx context.Context, client *http.Client, st State) erro
 	defer func() {
 		a.setConn(nil, nil)
 		// Nobody can be watching or controlling through a dead connection.
-		a.sup.Send(helperipc.TScreenStop, nil)
+		a.sup.SetScreen(nil)
 		a.sup.Send(helperipc.TRemoteEnd, nil)
 	}()
 

@@ -174,3 +174,59 @@ func TestLockNoteForWayland(t *testing.T) {
 		t.Fatalf("note: %q", note)
 	}
 }
+
+func TestSupervisorResumesScreenAfterHelperRestart(t *testing.T) {
+	h := newSupervisorHarness(t, State{})
+	var tiles atomic.Int32
+	h.sup.mu.Lock()
+	h.sup.onFrame = func(f helperipc.Frame) {
+		if f.Kind == helperipc.KindBinary {
+			tiles.Add(1)
+		}
+	}
+	h.sup.mu.Unlock()
+
+	// Requested whether or not the helper is up yet: it streams once it is.
+	if _, _, err := h.sup.SetScreen(&helperipc.ScreenRequest{Width: 320, FPS: 10, Quality: 50}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "first tiles", func() bool { return tiles.Load() > 0 })
+
+	// Helper dies (student logs out, crash): the new helper streams again by itself.
+	firstPID := h.lastPID.Load()
+	proc, _ := os.FindProcess(int(firstPID))
+	proc.Kill()
+	waitFor(t, "respawn", func() bool { return h.lastPID.Load() != firstPID })
+	tiles.Store(0) // the new helper's keyframe has not arrived yet: it needs hello first
+	waitFor(t, "tiles after restart", func() bool { return tiles.Load() > 0 })
+
+	// Stopped: a later restart does not resume capture.
+	if _, _, err := h.sup.SetScreen(nil); err != nil {
+		t.Fatal(err)
+	}
+	secondPID := h.lastPID.Load()
+	proc, _ = os.FindProcess(int(secondPID))
+	proc.Kill()
+	waitFor(t, "respawn", func() bool { return h.lastPID.Load() != secondPID && h.sup.Status().Caps.Screen })
+	time.Sleep(300 * time.Millisecond)
+	tiles.Store(0)
+	time.Sleep(300 * time.Millisecond)
+	if n := tiles.Load(); n != 0 {
+		t.Fatalf("stopped stream resumed after restart: %d tiles", n)
+	}
+}
+
+func TestSupervisorWithoutSessionQueuesScreen(t *testing.T) {
+	store, _ := NewStore(t.TempDir())
+	a := &Agent{Store: store, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	sup := newSupervisor(a)
+	sup.findSession = func() (platform.Session, bool, error) { return platform.Session{}, false, nil }
+	sup.reconcile()
+	running, note, err := sup.SetScreen(&helperipc.ScreenRequest{Width: 640, FPS: 5})
+	if err != nil || running || !strings.Contains(note, "No user logged in") {
+		t.Fatalf("SetScreen without session: %v %q %v", running, note, err)
+	}
+	if sup.screen == nil {
+		t.Fatal("desired capture not kept for the next helper")
+	}
+}

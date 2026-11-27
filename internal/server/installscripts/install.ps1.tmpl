@@ -6,7 +6,6 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # Windows PowerShell 5.1 downloads crawl with the progress bar on
 
 $Server = '{{.Server}}'
-$Token = '{{.Token}}'
 $Fingerprint = '{{.Fingerprint}}'
 $FingerprintHex = '{{.FingerprintHex}}'
 $Hashes = @{ {{- range $arch, $sum := .Hashes}} '{{$arch}}' = '{{$sum}}';{{end}} }
@@ -48,7 +47,7 @@ try {
     Remove-Item -Force -ErrorAction SilentlyContinue $tmp
 }
 
-$agentArgs = @('install', '--server', $Server, '--enroll-token', $Token)
+$agentArgs = @('install', '--server', $Server)
 if ($Fingerprint) { $agentArgs += @('--fingerprint', $Fingerprint) }
 & $exe @agentArgs
 if ($LASTEXITCODE -ne 0) { throw "ProctorNode setup: agent install failed ($LASTEXITCODE)" }

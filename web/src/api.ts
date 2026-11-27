@@ -3,8 +3,7 @@ import type {
   Alert,
   AuditEntry,
   Device,
-  EnrollmentToken,
-  SetupCommands,
+  BlockedMachine,
   Exam,
   ExamSettings,
   FileItem,
@@ -118,13 +117,12 @@ export const api = {
   users: () => request<User[]>('GET', '/api/users'),
   createUser: (username: string, password: string) => request<User>('POST', '/api/users', { username, password }),
   deleteUser: (id: number) => request<void>('DELETE', `/api/users/${id}`),
+  renameUser: (id: number, username: string) => request<User>('PATCH', `/api/users/${id}`, { username }),
+  resetPassword: (id: number, password: string) => request<void>('POST', `/api/users/${id}/password`, { password }),
   changePassword: (current: string, next: string) => request<void>('POST', '/api/me/password', { current, new: next }),
 
-  enrollmentTokens: () => request<EnrollmentToken[]>('GET', '/api/enrollment-tokens'),
-  createEnrollmentToken: (label: string, ttl_hours: number) =>
-    request<{ token: string; record: EnrollmentToken; setup?: SetupCommands }>('POST', '/api/enrollment-tokens', {
-      label,
-      ttl_hours,
-    }),
-  revokeEnrollmentToken: (id: number) => request<void>('DELETE', `/api/enrollment-tokens/${id}`),
+  /** Remove a device and block its machine so the agent cannot register again. */
+  blockDevice: (id: string) => request<void>('POST', `/api/devices/${id}/block`, {}),
+  blockedMachines: () => request<BlockedMachine[]>('GET', '/api/blocked-machines'),
+  unblockMachine: (machineId: string) => request<void>('DELETE', `/api/blocked-machines/${encodeURIComponent(machineId)}`),
 }

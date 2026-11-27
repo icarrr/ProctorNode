@@ -10,15 +10,46 @@ protocol as `proctornode-agent` and reports a smaller set of capabilities.
 | Processes | ✓ | Reported as **open tabs** (title and URL), shown in the console's "Tabs" tab. |
 | Lock | ✓ (weak) | A fullscreen window that takes focus back and reopens if closed. It's a deterrent only: ChromeOS gives extensions no way to block the keyboard or the shelf. |
 | File transfer | ✓ | Saved to `Downloads/ProctorNode/`. The console's destination folder is ignored, and the browser download manager can't verify SHA-256, so integrity relies on TLS. |
-| Restart / shutdown, screen, remote control | ✗ | Not available to extensions without kiosk mode or admin policy. Screen capture is deferred until a spike on managed devices. |
+| Screen (Screen Wall, focus view) | ✓ (active tab) | The active tab of the front browser window, at up to 2 fps. Android apps, the Files app and `chrome://` pages can't be captured, so the tile shows a note instead. |
+| Site blocking | ✓ while an exam runs | Allow-list exams redirect every other site to a "Site blocked" page. Block-list exams block the listed sites. Tabs already open on blocked sites are redirected within 5 s, and every attempt still raises an alert. Blocking stops when the exam finishes. |
+| Restart / shutdown, remote control | ✗ | Not available to extensions without kiosk mode or admin policy. |
 
-## Requirements
+## Quick setup (no Google Admin)
 
-- Chromebooks **enrolled** in Google Workspace / Chrome Education. Force-install
-  and the `enterprise.deviceAttributes` API only work on managed devices.
-- Chrome 116 or later. Its WebSocket traffic keeps the MV3 service worker alive.
+On each Chromebook (Chrome 116 or later):
 
-## Deploying with Google Admin
+1. Open `http://<console-ip>:8080/chromebook`. The console's **Settings → Add devices** shows
+   the exact address.
+2. Click **Download agent**, open the Files app, and **Extract all** on
+   `proctornode-chromebook.zip`. Keep the extracted folder.
+3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**,
+   and choose the `proctornode-agent` folder.
+4. Approve the Chromebook in the console. No token is needed.
+
+The zip already holds the console address (`config.json`), so there is nothing to configure.
+Trade-offs:
+- Chromebooks connect over plain HTTP on port 8080, because a browser can't pin the
+  console's self-signed certificate. Their traffic is not encrypted on the LAN. The :8080
+  listener serves only this page and the agent endpoints; the operator UI stays HTTPS-only.
+- A student can remove an unpacked extension. The device then shows as offline.
+- If Developer mode is greyed out, the Chromebook is school-managed. Use Google Admin below.
+
+### Closing the gaps in site blocking
+
+The extension only sees normal browser windows, so a student can still get around it:
+- **Incognito and guest windows.** The extension doesn't run there. In Google Admin, set *Incognito mode* to
+  *Disallow incognito mode* (`IncognitoModeAvailability=1`) and turn off *Guest mode*.
+- **Removing an unpacked extension.** The device then shows offline in the console. Force-install the extension
+  with Google Admin (below) so it can't be removed.
+- **Sites that the exam itself needs.** Allow-list them too, for example `accounts.google.com` for Google
+  sign-in. Use `*.example.com` for subdomains: the pattern doesn't match `example.com` itself, so list both.
+
+## Deploying with Google Admin (managed Chromebooks)
+
+Requires Chromebooks **enrolled** in Google Workspace / Chrome Education.
+Force-install and the `enterprise.deviceAttributes` API only work on managed devices.
+The extension can't be removed, and it uses HTTPS.
+
 
 1. **Trust the console certificate.** A browser can't pin a certificate the way
    the native agent does. Download `certificates/console.crt` from the console's
@@ -32,14 +63,14 @@ protocol as `proctornode-agent` and reports a smaller set of capabilities.
 
    ```json
    {
-     "server_url": { "Value": "https://192.168.10.10:8443" },
-     "enrollment_token": { "Value": "<token from Settings → Enrollment tokens>" }
+     "server_url": { "Value": "https://192.168.10.10:8443" }
    }
    ```
 
 4. Approve the Chromebooks in the console as they appear under **New devices**.
 
-Changing the policy (new console or token) reconnects without a reinstall.
+No token is needed: each Chromebook waits as pending until an operator approves it.
+Changing the policy (new console) reconnects without a reinstall.
 
 ## Development
 

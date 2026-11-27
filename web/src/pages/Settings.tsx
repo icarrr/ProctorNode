@@ -1,24 +1,15 @@
 import { useEffect, useState } from 'preact/hooks'
 import { api } from '../api'
 import { formatTime } from '../format'
-import type { EnrollmentToken, ServerInfo, SetupCommands, User } from '../types'
-import { Confirm, Modal } from '../components/ui'
+import type { BlockedMachine, ServerInfo, User } from '../types'
+import { Confirm, ME_CHANGED, Modal } from '../components/ui'
 
 export function Settings() {
   const [info, setInfo] = useState<ServerInfo | null>(null)
-  const [tokens, setTokens] = useState<EnrollmentToken[]>([])
-  const [creating, setCreating] = useState(false)
-  const [created, setCreated] = useState<{ token: string; setup?: SetupCommands } | null>(null)
-  const [revoking, setRevoking] = useState<EnrollmentToken | null>(null)
-
-  const reload = () => api.enrollmentTokens().then(setTokens)
   useEffect(() => {
     api.serverInfo().then(setInfo)
-    reload()
   }, [])
-
   const serverURL = info?.urls.find((u) => !u.includes('localhost')) ?? info?.urls[0] ?? ''
-  const now = Date.now() / 1000
 
   return (
     <div class="page">
@@ -42,169 +33,35 @@ export function Settings() {
         )}
         <p class="hint">
           Agents pin this fingerprint on enrollment, so a rogue console on the LAN cannot impersonate this one. The
-          setup commands shown for a new token already include it.
+          setup commands below already include it.
         </p>
       </section>
 
       <section class="card">
-        <header class="room-head">
-          <h2>Enrollment tokens</h2>
-          <button class="btn btn-primary btn-small" onClick={() => setCreating(true)}>
-            New token
-          </button>
-        </header>
+        <h2>Add devices</h2>
         <p class="hint">
-          An agent needs a valid token to register. One token can enroll many devices (e.g. a whole room) until it
-          expires or is revoked. Revoking a token does not disconnect devices that are already enrolled.
+          Paste one line on each client. No token is needed: the device shows up on the Dashboard under{' '}
+          <em>New devices waiting for approval</em>, and only an operator can approve it and put it in a room.
         </p>
-        {tokens.length > 0 && (
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Label</th>
-                <th>Created</th>
-                <th>Expires</th>
-                <th>Uses</th>
-                <th>Status</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {tokens.map((t) => {
-                const expired = t.expires_at !== null && t.expires_at < now
-                const status = t.revoked ? 'Revoked' : expired ? 'Expired' : 'Active'
-                return (
-                  <tr>
-                    <td>{t.label || <span class="muted">(no label)</span>}</td>
-                    <td class="nowrap">{formatTime(t.created_at)}</td>
-                    <td class="nowrap">{t.expires_at ? formatTime(t.expires_at) : 'Never'}</td>
-                    <td>{t.uses}</td>
-                    <td>
-                      <span class={status === 'Active' ? 'badge badge-online' : 'badge badge-offline'}>{status}</span>
-                    </td>
-                    <td class="right">
-                      {status === 'Active' && (
-                        <button class="btn btn-small btn-danger-outline" onClick={() => setRevoking(t)}>
-                          Revoke
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        )}
+        {info && <SetupInstructions info={info} serverURL={serverURL} />}
       </section>
 
+      <BlockedMachines />
       <Operators />
       <ChangePassword />
-
-      {creating && (
-        <CreateToken
-          onClose={() => setCreating(false)}
-          onCreated={(res) => {
-            setCreating(false)
-            setCreated(res)
-            reload()
-          }}
-        />
-      )}
-      {created && info && (
-        <Modal title="Enrollment token created" onClose={() => setCreated(null)} wide>
-          <SetupInstructions info={info} serverURL={serverURL} token={created.token} setup={created.setup} />
-          <div class="actions">
-            <button class="btn btn-primary" onClick={() => setCreated(null)}>
-              Done
-            </button>
-          </div>
-        </Modal>
-      )}
-      {revoking && (
-        <Confirm
-          title="Revoke token?"
-          message={`New agents can no longer enroll with "${revoking.label || 'this token'}". Already-enrolled devices keep working.`}
-          confirmLabel="Revoke"
-          onClose={() => setRevoking(null)}
-          onConfirm={async () => {
-            await api.revokeEnrollmentToken(revoking.id)
-            await reload()
-          }}
-        />
-      )}
     </div>
   )
 }
 
-function CreateToken({
-  onClose,
-  onCreated,
-}: {
-  onClose: () => void
-  onCreated: (res: { token: string; setup?: SetupCommands }) => void
-}) {
-  const [label, setLabel] = useState('')
-  const [ttl, setTtl] = useState('24')
-  const [error, setError] = useState('')
-  return (
-    <Modal title="New enrollment token" onClose={onClose}>
-      <form
-        class="form"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          try {
-            const res = await api.createEnrollmentToken(label, Number(ttl))
-            onCreated(res)
-          } catch (err) {
-            setError((err as Error).message)
-          }
-        }}
-      >
-        <label>
-          Label
-          <input placeholder="e.g. Room A deployment" value={label} onInput={(e) => setLabel(e.currentTarget.value)} autoFocus />
-        </label>
-        <label>
-          Expires after
-          <select value={ttl} onChange={(e) => setTtl(e.currentTarget.value)}>
-            <option value="1">1 hour</option>
-            <option value="24">24 hours</option>
-            <option value="168">7 days</option>
-            <option value="0">Never</option>
-          </select>
-        </label>
-        {error && <p class="error">{error}</p>}
-        <div class="actions">
-          <button type="button" class="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button class="btn btn-primary">Create</button>
-        </div>
-      </form>
-    </Modal>
-  )
-}
-
-/** One-line client setup for a new token, plus the manual install as a fallback. */
-function SetupInstructions({
-  info,
-  serverURL,
-  token,
-  setup,
-}: {
-  info: ServerInfo
-  serverURL: string
-  token: string
-  setup?: SetupCommands
-}) {
+/** One-line client setup, plus the manual install as a fallback. */
+function SetupInstructions({ info, serverURL }: { info: ServerInfo; serverURL: string }) {
+  const setup = info.setup
   const has = (os: string) => info.agent_platforms.some((p) => p.startsWith(os + '-'))
   const missing = ['linux', 'windows'].filter((os) => !has(os))
   const manual =
-    `proctornode-agent install --server ${serverURL} --enroll-token ${token}` +
-    (info.fingerprint ? ` --fingerprint ${info.fingerprint}` : '')
+    `proctornode-agent install --server ${serverURL}` + (info.fingerprint ? ` --fingerprint ${info.fingerprint}` : '')
   return (
     <>
-      <p>Copy it now — it is not shown again. Paste one line on each client to download and install the agent.</p>
       {setup && (
         <>
           <h3>Linux (as root)</h3>
@@ -216,6 +73,19 @@ function SetupInstructions({
             console by another address, change it in the command. Windows needs the built-in Windows PowerShell 5.1,
             not PowerShell 7.
           </p>
+          {setup.chromebook && (
+            <>
+              <h3>Chromebook (open in its browser)</h3>
+              <CopyBlock text={setup.chromebook} />
+              <p class="hint">
+                The page has a <strong>Download agent</strong> button and four short steps (extract, Developer mode, Load
+                unpacked). No Google Admin needed. Chromebooks talk plain HTTP to the console, so their traffic is not
+                encrypted on the LAN, and a student can remove the extension (the device then shows as offline). For
+                school-managed Chromebooks, force-install it through Google Admin instead (see{' '}
+                <code>extension/README.md</code>).
+              </p>
+            </>
+          )}
         </>
       )}
       {missing.length > 0 && (
@@ -227,8 +97,6 @@ function SetupInstructions({
       )}
       <details>
         <summary>Manual install (agent binary already on the client)</summary>
-        <p>Token:</p>
-        <CopyBlock text={token} />
         <p>As Administrator / root:</p>
         <CopyBlock text={manual} />
         <p class="hint">
@@ -236,6 +104,61 @@ function SetupInstructions({
         </p>
       </details>
     </>
+  )
+}
+
+/** Machines rejected by an operator. Their agents cannot register until unblocked. */
+function BlockedMachines() {
+  const [list, setList] = useState<BlockedMachine[]>([])
+  const [unblocking, setUnblocking] = useState<BlockedMachine | null>(null)
+  const reload = () => api.blockedMachines().then(setList)
+  useEffect(() => {
+    reload()
+  }, [])
+  if (list.length === 0) return null
+  return (
+    <section class="card">
+      <h2>Blocked machines</h2>
+      <p class="hint">These machines were rejected or removed with blocking. Their agents cannot register again until unblocked.</p>
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Hostname</th>
+            <th>Machine ID</th>
+            <th>Blocked</th>
+            <th>By</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((b) => (
+            <tr>
+              <td>{b.hostname || <span class="muted">(unknown)</span>}</td>
+              <td class="mono small break">{b.machine_id}</td>
+              <td class="nowrap">{formatTime(b.blocked_at)}</td>
+              <td>{b.blocked_by}</td>
+              <td class="right">
+                <button class="btn btn-small" onClick={() => setUnblocking(b)}>
+                  Unblock
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {unblocking && (
+        <Confirm
+          title={`Unblock ${unblocking.hostname || 'machine'}?`}
+          message="Its agent can register again and will appear as a new device waiting for approval."
+          confirmLabel="Unblock"
+          onClose={() => setUnblocking(null)}
+          onConfirm={async () => {
+            await api.unblockMachine(unblocking.machine_id)
+            await reload()
+          }}
+        />
+      )}
+    </section>
   )
 }
 
@@ -263,7 +186,11 @@ function CopyBlock({ text }: { text: string }) {
   )
 }
 
-/** Operator accounts. Every operator has full rights (the PRD defines no roles). */
+/**
+ * Operator accounts. Every operator has full rights (the PRD defines no roles):
+ * any of them can add, rename (including the first-run "admin") or remove an
+ * account, and reset another operator's password.
+ */
 function Operators() {
   const [users, setUsers] = useState<User[]>([])
   const [me, setMe] = useState<User | null>(null)
@@ -271,6 +198,8 @@ function Operators() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState<User | null>(null)
+  const [renaming, setRenaming] = useState<User | null>(null)
+  const [resetting, setResetting] = useState<User | null>(null)
 
   const reload = () => api.users().then(setUsers)
   useEffect(() => {
@@ -281,7 +210,10 @@ function Operators() {
   return (
     <section class="card">
       <h2>Operators</h2>
-      <p class="hint">Every operator can do everything in the console. Each action is recorded under their name in the audit log.</p>
+      <p class="hint">
+        Every operator can do everything in the console, including renaming accounts (such as <code>admin</code>) and resetting another
+        operator's password. Each action is recorded under their name in the audit log.
+      </p>
       <table class="table">
         <tbody>
           {users.map((u) => (
@@ -290,11 +222,21 @@ function Operators() {
                 {u.username} {me?.id === u.id && <span class="muted">(you)</span>}
               </td>
               <td class="right">
-                {me?.id !== u.id && users.length > 1 && (
-                  <button class="btn btn-small btn-danger-outline" onClick={() => setDeleting(u)}>
-                    Remove
+                <div class="actions">
+                  <button class="btn btn-small" onClick={() => setRenaming(u)}>
+                    Rename
                   </button>
-                )}
+                  {me?.id !== u.id && (
+                    <button class="btn btn-small" onClick={() => setResetting(u)}>
+                      Reset password
+                    </button>
+                  )}
+                  {me?.id !== u.id && users.length > 1 && (
+                    <button class="btn btn-small btn-danger-outline" onClick={() => setDeleting(u)}>
+                      Remove
+                    </button>
+                  )}
+                </div>
               </td>
             </tr>
           ))}
@@ -340,7 +282,116 @@ function Operators() {
           }}
         />
       )}
+      {renaming && (
+        <RenameOperator
+          user={renaming}
+          self={me?.id === renaming.id}
+          onClose={() => setRenaming(null)}
+          onDone={async (u) => {
+            if (me?.id === u.id) {
+              setMe(u)
+              dispatchEvent(new Event(ME_CHANGED))
+            }
+            await reload()
+          }}
+        />
+      )}
+      {resetting && <ResetPassword user={resetting} onClose={() => setResetting(null)} />}
     </section>
+  )
+}
+
+/** Renames an account; sessions stay valid. Past audit entries keep the old name. */
+function RenameOperator(props: { user: User; self: boolean; onClose: () => void; onDone: (u: User) => Promise<void> }) {
+  const [name, setName] = useState(props.user.username)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return (
+    <Modal title={`Rename ${props.user.username}`} onClose={props.onClose}>
+      <form
+        class="form"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          setBusy(true)
+          setError('')
+          try {
+            await props.onDone(await api.renameUser(props.user.id, name))
+            props.onClose()
+          } catch (err) {
+            setError((err as Error).message)
+            setBusy(false)
+          }
+        }}
+      >
+        <label>
+          New name
+          <input value={name} onInput={(e) => setName(e.currentTarget.value)} required autoFocus autoComplete="off" />
+        </label>
+        <p class="hint">
+          {props.self ? 'You stay signed in; use the new name next time you log in.' : 'They stay signed in; they use the new name next time they log in.'}{' '}
+          Past audit entries keep the old name.
+        </p>
+        {error && <p class="error">{error}</p>}
+        <div class="actions">
+          <button type="button" class="btn" onClick={props.onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button class="btn btn-primary" disabled={busy || name.trim() === '' || name.trim() === props.user.username}>
+            Rename
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+/** Sets a new password for another operator who forgot theirs. */
+function ResetPassword(props: { user: User; onClose: () => void }) {
+  const [next, setNext] = useState('')
+  const [repeat, setRepeat] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return (
+    <Modal title={`Reset password for ${props.user.username}`} onClose={props.onClose}>
+      <form
+        class="form"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          if (next !== repeat) {
+            setError('The passwords do not match.')
+            return
+          }
+          setBusy(true)
+          setError('')
+          try {
+            await api.resetPassword(props.user.id, next)
+            props.onClose()
+          } catch (err) {
+            setError((err as Error).message)
+            setBusy(false)
+          }
+        }}
+      >
+        <label>
+          New password
+          <input type="password" value={next} onInput={(e) => setNext(e.currentTarget.value)} minLength={8} required autoFocus autoComplete="new-password" />
+        </label>
+        <label>
+          Repeat new password
+          <input type="password" value={repeat} onInput={(e) => setRepeat(e.currentTarget.value)} minLength={8} required autoComplete="new-password" />
+        </label>
+        <p class="hint">They are signed out everywhere and must log in with the new password. Tell it to them in person.</p>
+        {error && <p class="error">{error}</p>}
+        <div class="actions">
+          <button type="button" class="btn" onClick={props.onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button class="btn btn-primary" disabled={busy}>
+            Set password
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 

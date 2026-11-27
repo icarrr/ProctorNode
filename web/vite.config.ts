@@ -13,6 +13,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': { target: 'https://localhost:8443', secure: false, ws: true },
+      '/brand': { target: 'https://localhost:8443', secure: false },
     },
   },
 })

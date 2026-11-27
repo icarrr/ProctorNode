@@ -82,42 +82,59 @@ func TestSetPasswordEndsSessions(t *testing.T) {
 	}
 }
 
-func TestEnrollmentTokens(t *testing.T) {
+func TestRenameUserKeepsSessions(t *testing.T) {
 	ctx := context.Background()
 	s := newService(t)
+	admin, _ := s.CreateUser(ctx, "admin", "password-1")
+	s.CreateUser(ctx, "sari", "password-1")
+	token, _, _ := s.Login(ctx, "admin", "password-1")
 
-	tok, rec, err := s.CreateEnrollmentToken(ctx, "Room A", time.Hour)
-	if err != nil {
-		t.Fatal(err)
+	old, err := s.RenameUser(ctx, admin.ID, "  budi ")
+	if err != nil || old.Username != "admin" {
+		t.Fatalf("rename: %+v %v", old, err)
 	}
-	if err := s.UseEnrollmentToken(ctx, tok); err != nil {
-		t.Fatal(err)
+	if u, err := s.SessionUser(ctx, token); err != nil || u.Username != "budi" {
+		t.Fatalf("session after rename: %+v %v", u, err)
 	}
-	if err := s.UseEnrollmentToken(ctx, tok); err != nil {
-		t.Fatal("token should be reusable:", err)
+	if _, _, err := s.Login(ctx, "budi", "password-1"); err != nil {
+		t.Fatalf("login with new name: %v", err)
 	}
-	if err := s.UseEnrollmentToken(ctx, "bogus"); !errors.Is(err, ErrInvalidToken) {
-		t.Fatalf("bogus token: got %v", err)
+	if _, _, err := s.Login(ctx, "admin", "password-1"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("old name should no longer log in: %v", err)
 	}
+	if _, err := s.RenameUser(ctx, admin.ID, "sari"); !errors.Is(err, ErrUserExists) {
+		t.Fatalf("duplicate: %v", err)
+	}
+	if _, err := s.RenameUser(ctx, admin.ID, " "); err == nil {
+		t.Fatal("empty name accepted")
+	}
+	if _, err := s.RenameUser(ctx, 999, "x"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+}
 
-	list, _ := s.ListEnrollmentTokens(ctx)
-	if len(list) != 1 || list[0].Uses != 2 {
-		t.Fatalf("list = %+v", list)
-	}
+func TestSetPasswordByIDEndsTargetSessions(t *testing.T) {
+	ctx := context.Background()
+	s := newService(t)
+	s.CreateUser(ctx, "budi", "password-1")
+	sari, _ := s.CreateUser(ctx, "sari", "password-1")
+	mine, _, _ := s.Login(ctx, "budi", "password-1")
+	hers, _, _ := s.Login(ctx, "sari", "password-1")
 
-	// Expiry.
-	s.Now = func() time.Time { return time.Now().Add(2 * time.Hour) }
-	if err := s.UseEnrollmentToken(ctx, tok); !errors.Is(err, ErrInvalidToken) {
-		t.Fatalf("expired token: got %v", err)
+	if u, err := s.SetPasswordByID(ctx, sari.ID, "password-2"); err != nil || u.Username != "sari" {
+		t.Fatalf("reset: %+v %v", u, err)
 	}
-	s.Now = time.Now
-
-	// Revocation.
-	if err := s.RevokeEnrollmentToken(ctx, rec.ID); err != nil {
-		t.Fatal(err)
+	if _, err := s.SessionUser(ctx, hers); !errors.Is(err, ErrInvalidToken) {
+		t.Fatal("target's session should end")
 	}
-	if err := s.UseEnrollmentToken(ctx, tok); !errors.Is(err, ErrInvalidToken) {
-		t.Fatalf("revoked token: got %v", err)
+	if _, err := s.SessionUser(ctx, mine); err != nil {
+		t.Fatal("other operators stay signed in")
+	}
+	if _, err := s.SetPasswordByID(ctx, sari.ID, "short"); err == nil {
+		t.Fatal("short password accepted")
+	}
+	if _, err := s.SetPasswordByID(ctx, 999, "password-3"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("missing: %v", err)
 	}
 }
 

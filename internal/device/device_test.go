@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -175,5 +176,51 @@ func TestRegistryLifecycle(t *testing.T) {
 	}
 	if len(notified) < 4 {
 		t.Fatalf("expected notifications, got %v", notified)
+	}
+}
+
+func TestBlockAndPendingCap(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+
+	id, _, err := s.Register(ctx, Registration{MachineID: "m1", Hostname: "PC-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Block(ctx, id, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(ctx, id); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("blocked device still stored: %v", err)
+	}
+	if _, _, err := s.Register(ctx, Registration{MachineID: "m1"}); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("blocked machine registered: %v", err)
+	}
+	list, _ := s.ListBlocked(ctx)
+	if len(list) != 1 || list[0].MachineID != "m1" || list[0].Hostname != "PC-1" || list[0].BlockedBy != "admin" {
+		t.Fatalf("blocked list: %+v", list)
+	}
+	if _, err := s.Unblock(ctx, "m1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Unblock(ctx, "m1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second unblock: %v", err)
+	}
+	if _, _, err := s.Register(ctx, Registration{MachineID: "m1"}); err != nil {
+		t.Fatalf("unblocked machine: %v", err)
+	}
+
+	// Fill the pending queue (m1 is already pending).
+	for i := 1; i < MaxPending; i++ {
+		if _, _, err := s.Register(ctx, Registration{MachineID: "fill-" + strconv.Itoa(i)}); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	if _, _, err := s.Register(ctx, Registration{MachineID: "one-too-many"}); !errors.Is(err, ErrTooManyPending) {
+		t.Fatalf("over the cap: %v", err)
+	}
+	// A known machine may still re-register at the cap.
+	if _, _, err := s.Register(ctx, Registration{MachineID: "m1"}); err != nil {
+		t.Fatalf("known machine at the cap: %v", err)
 	}
 }

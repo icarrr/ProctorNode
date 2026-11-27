@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"time"
+	"strings"
 
 	"github.com/icarrr/proctornode/internal/audit"
 	"github.com/icarrr/proctornode/internal/auth"
@@ -73,6 +73,13 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 	info := s.Info
 	info.AgentPlatforms = s.installPlatforms()
+	if u := s.Info.preferredURL(); u != "" {
+		c := BuildSetupCommands(u, s.Info.Fingerprint, s.Info.SPKIPin)
+		if s.ExtensionFS != nil {
+			c.Chromebook = s.Info.chromebookURL()
+		}
+		info.Setup = &c
+	}
 	writeJSON(w, http.StatusOK, info)
 }
 
@@ -160,6 +167,46 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	s.agents.disconnect(id, "device removed")
 	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionRemoveDevice, d.Name, "", "")
 	s.browsers.broadcast("device.removed", map[string]string{"id": id})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleBlockDevice removes a device and blocks its machine, so the agent
+// cannot register again (enrollment is open, so a plain remove would let it
+// come straight back as pending).
+func (s *Server) handleBlockDevice(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	user := userFrom(r.Context()).Username
+	d, err := s.Devices.Block(r.Context(), id, user)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	s.agents.disconnect(id, "device removed")
+	s.Audit.Record(r.Context(), user, audit.ActionBlockDevice, d.Name, "hostname="+d.Hostname+" ip="+d.IP, "")
+	s.browsers.broadcast("device.removed", map[string]string{"id": id})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListBlocked(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Devices.ListBlocked(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleUnblock(w http.ResponseWriter, r *http.Request) {
+	b, err := s.Devices.Unblock(r.Context(), r.PathValue("machine_id"))
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	target := b.Hostname
+	if target == "" {
+		target = b.MachineID
+	}
+	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionUnblockDevice, target, "machine_id="+b.MachineID, "")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -273,57 +320,6 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
-// Enrollment tokens -----------------------------------------------------------
-
-func (s *Server) handleListEnrollTokens(w http.ResponseWriter, r *http.Request) {
-	list, err := s.Auth.ListEnrollmentTokens(r.Context())
-	if err != nil {
-		s.storeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, list)
-}
-
-func (s *Server) handleCreateEnrollToken(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Label    string `json:"label"`
-		TTLHours int    `json:"ttl_hours"` // 0 = never expires
-	}
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-	if req.TTLHours < 0 {
-		writeError(w, http.StatusBadRequest, "ttl_hours must be >= 0")
-		return
-	}
-	token, rec, err := s.Auth.CreateEnrollmentToken(r.Context(), req.Label, time.Duration(req.TTLHours)*time.Hour)
-	if err != nil {
-		s.storeError(w, err)
-		return
-	}
-	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionCreateEnrollToken, rec.Label,
-		fmt.Sprintf("id=%d ttl_hours=%d", rec.ID, req.TTLHours), "")
-	resp := map[string]any{"token": token, "record": rec}
-	if u := s.Info.preferredURL(); u != "" {
-		resp["setup"] = BuildSetupCommands(u, token, s.Info.Fingerprint, s.Info.SPKIPin)
-	}
-	writeJSON(w, http.StatusCreated, resp)
-}
-
-func (s *Server) handleRevokeEnrollToken(w http.ResponseWriter, r *http.Request) {
-	id, err := pathInt(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid token id")
-		return
-	}
-	if err := s.Auth.RevokeEnrollmentToken(r.Context(), id); err != nil {
-		writeError(w, http.StatusNotFound, "token not found")
-		return
-	}
-	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionRevokeEnrollToken, fmt.Sprintf("id=%d", id), "", "")
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // Operators ---------------------------------------------------------------------
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
@@ -383,6 +379,78 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) credentialsChanged() {
+	if s.OnCredentialsChanged != nil {
+		s.OnCredentialsChanged()
+	}
+}
+
+// handleRenameUser renames any operator account, including your own and the
+// first-run "admin" (handing it to a named person). Sessions stay valid.
+func (s *Server) handleRenameUser(w http.ResponseWriter, r *http.Request) {
+	id, err := pathInt(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	old, err := s.Auth.RenameUser(r.Context(), id, req.Username)
+	switch {
+	case errors.Is(err, auth.ErrUserExists):
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	case errors.Is(err, auth.ErrUserNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	case err != nil:
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	u := auth.User{ID: id, Username: strings.TrimSpace(req.Username)}
+	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionRenameUser, u.Username, "renamed from "+old.Username, "")
+	s.credentialsChanged()
+	writeJSON(w, http.StatusOK, u)
+}
+
+// handleResetPassword sets a new password for another operator (who forgot
+// theirs) and signs them out everywhere. Your own password goes through
+// /api/me/password, which asks for the current one.
+func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
+	id, err := pathInt(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	me := userFrom(r.Context())
+	if id == me.ID {
+		writeError(w, http.StatusConflict, "change your own password under Your password")
+		return
+	}
+	u, err := s.Auth.SetPasswordByID(r.Context(), id, req.Password)
+	switch {
+	case errors.Is(err, auth.ErrUserNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	case err != nil:
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Audit.Record(r.Context(), me.Username, audit.ActionResetPassword, u.Username, "", "")
+	s.credentialsChanged()
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // handleChangePassword lets an operator change their own password; it needs
 // the current one, and other sessions of that operator are ended.
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -404,9 +472,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Audit.Record(r.Context(), me.Username, audit.ActionChangePassword, me.Username, "", "")
-	if s.OnPasswordChanged != nil {
-		s.OnPasswordChanged(me.Username)
-	}
+	s.credentialsChanged()
 	// SetPassword ended every session, including this one: issue a fresh one.
 	token, _, err := s.Auth.Login(r.Context(), me.Username, req.New)
 	if err == nil {

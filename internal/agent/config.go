@@ -16,11 +16,10 @@ import (
 // State is persisted as agent.json in the data directory. It holds the
 // device secret, so the file is written with 0600 permissions.
 type State struct {
-	ServerURL       string `json:"server_url,omitempty"`       // https://host:8443; empty = discover
-	EnrollmentToken string `json:"enrollment_token,omitempty"` // kept so the agent can re-enroll
-	Fingerprint     string `json:"fingerprint,omitempty"`      // pinned console certificate
-	DeviceID        string `json:"device_id,omitempty"`
-	DeviceToken     string `json:"device_token,omitempty"`
+	ServerURL   string `json:"server_url,omitempty"`  // https://host:8443; empty = discover
+	Fingerprint string `json:"fingerprint,omitempty"` // pinned console certificate
+	DeviceID    string `json:"device_id,omitempty"`
+	DeviceToken string `json:"device_token,omitempty"`
 
 	// Desired lock state, kept so a reboot or helper restart stays locked.
 	Locked      bool   `json:"locked,omitempty"`

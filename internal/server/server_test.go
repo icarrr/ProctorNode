@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -127,17 +128,13 @@ func TestEnrollConnectApproveFlow(t *testing.T) {
 	h := newHarness(t)
 	h.login()
 
-	// Operator creates a room and an enrollment token.
+	// Operator creates a room. No enrollment token: registration is open.
 	var room device.Room
 	if code := h.do("POST", "/api/rooms", map[string]string{"name": "Room A"}, &room); code != 201 {
 		t.Fatalf("create room: %d", code)
 	}
-	var tok struct{ Token string }
-	if code := h.do("POST", "/api/enrollment-tokens", map[string]any{"label": "Room A", "ttl_hours": 24}, &tok); code != 201 || tok.Token == "" {
-		t.Fatalf("create token: %d", code)
-	}
 
-	// Agent registers: bad token rejected, good token accepted.
+	// Agent registers without a token and lands as pending.
 	agent := &http.Client{}
 	post := func(body any) (*http.Response, registerResponse) {
 		b, _ := json.Marshal(body)
@@ -150,10 +147,7 @@ func TestEnrollConnectApproveFlow(t *testing.T) {
 		json.NewDecoder(resp.Body).Decode(&rr)
 		return resp, rr
 	}
-	if resp, _ := post(registerRequest{EnrollmentToken: "nope", MachineID: "m1"}); resp.StatusCode != 401 {
-		t.Fatalf("bad enrollment token: %d", resp.StatusCode)
-	}
-	resp, reg := post(registerRequest{EnrollmentToken: tok.Token, MachineID: "m1", Hostname: "PC-023", OS: "windows"})
+	resp, reg := post(registerRequest{MachineID: "m1", Hostname: "PC-023", OS: "windows"})
 	if resp.StatusCode != 200 || reg.DeviceID == "" || reg.DeviceToken == "" {
 		t.Fatalf("register: %d %+v", resp.StatusCode, reg)
 	}
@@ -252,7 +246,7 @@ func TestEnrollConnectApproveFlow(t *testing.T) {
 	for _, e := range entries {
 		seen[e.Action] = true
 	}
-	for _, a := range []string{audit.ActionLogin, audit.ActionCreateRoom, audit.ActionCreateEnrollToken, audit.ActionDeviceRegistered, audit.ActionApproveDevice} {
+	for _, a := range []string{audit.ActionLogin, audit.ActionCreateRoom, audit.ActionDeviceRegistered, audit.ActionApproveDevice} {
 		if !seen[a] {
 			t.Errorf("audit missing %s (have %v)", a, seen)
 		}
@@ -352,11 +346,130 @@ func TestOperatorManagement(t *testing.T) {
 	}
 }
 
+func TestRenameAndResetOperator(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	changed := 0
+	h.srv.OnCredentialsChanged = func() { changed++ }
+	h.login()
+	var me auth.User
+	h.do("GET", "/api/me", nil, &me)
+	sari, _ := h.srv.Auth.CreateUser(ctx, "sari", "password-1")
+
+	// Rename yourself (the first-run "admin"): the session keeps working under the new name.
+	var renamed auth.User
+	if code := h.do("PATCH", "/api/users/"+itoa(me.ID), map[string]string{"username": "budi"}, &renamed); code != 200 || renamed.Username != "budi" {
+		t.Fatalf("rename: %d %+v", code, renamed)
+	}
+	h.do("GET", "/api/me", nil, &me)
+	if me.Username != "budi" {
+		t.Fatalf("me after rename: %+v", me)
+	}
+	if code := h.do("PATCH", "/api/users/"+itoa(me.ID), map[string]string{"username": "sari"}, nil); code != http.StatusConflict {
+		t.Fatalf("duplicate rename: %d", code)
+	}
+	if code := h.do("PATCH", "/api/users/999", map[string]string{"username": "x"}, nil); code != http.StatusNotFound {
+		t.Fatalf("missing: %d", code)
+	}
+
+	// Reset another operator's password; your own goes through /api/me/password.
+	if code := h.do("POST", "/api/users/"+itoa(sari.ID)+"/password", map[string]string{"password": "password-2"}, nil); code != http.StatusNoContent {
+		t.Fatalf("reset: %d", code)
+	}
+	if _, _, err := h.srv.Auth.Login(ctx, "sari", "password-1"); err == nil {
+		t.Fatal("old password still works")
+	}
+	if _, _, err := h.srv.Auth.Login(ctx, "sari", "password-2"); err != nil {
+		t.Fatal("new password does not work")
+	}
+	if code := h.do("POST", "/api/users/"+itoa(me.ID)+"/password", map[string]string{"password": "password-3"}, nil); code != http.StatusConflict {
+		t.Fatalf("self reset: %d", code)
+	}
+	if changed != 2 {
+		t.Fatalf("OnCredentialsChanged ran %d times, want 2", changed)
+	}
+	entries, _ := h.srv.Audit.List(ctx, audit.Filter{})
+	seen := map[string]bool{}
+	for _, e := range entries {
+		seen[e.Action] = true
+	}
+	if !seen[audit.ActionRenameUser] || !seen[audit.ActionResetPassword] {
+		t.Fatalf("audit: %+v", seen)
+	}
+}
+
 func TestDeleteLastUserRefused(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	u, _ := h.srv.Auth.CreateUser(ctx, "solo", "long-enough")
 	if _, err := h.srv.Auth.DeleteUser(ctx, u.ID); err != auth.ErrLastUser {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestOpenEnrollmentGuards(t *testing.T) {
+	h := newHarness(t)
+	register := func(machineID string) int {
+		b, _ := json.Marshal(registerRequest{MachineID: machineID, Hostname: "PC-" + machineID})
+		resp, err := http.Post(h.ts.URL+"/api/agent/register", "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := register("m1"); code != 200 {
+		t.Fatalf("register: %d", code)
+	}
+	list, _ := h.srv.Devices.List(context.Background())
+	if len(list) != 1 || list[0].Approved {
+		t.Fatalf("new device must be pending: %+v", list)
+	}
+	id := list[0].ID
+
+	// Only an operator may approve or block.
+	if code := h.do("POST", "/api/devices/"+id+"/approve", deviceUpdate{Name: "x"}, nil); code != http.StatusUnauthorized {
+		t.Fatalf("anonymous approve: %d", code)
+	}
+	if code := h.do("POST", "/api/devices/"+id+"/block", map[string]any{}, nil); code != http.StatusUnauthorized {
+		t.Fatalf("anonymous block: %d", code)
+	}
+
+	h.login()
+	if code := h.do("POST", "/api/devices/"+id+"/block", map[string]any{}, nil); code != http.StatusNoContent {
+		t.Fatalf("block: %d", code)
+	}
+	if code := register("m1"); code != http.StatusForbidden {
+		t.Fatalf("blocked machine: %d, want 403", code)
+	}
+	var blocked []device.BlockedMachine
+	if code := h.do("GET", "/api/blocked-machines", nil, &blocked); code != 200 || len(blocked) != 1 || blocked[0].MachineID != "m1" {
+		t.Fatalf("blocked list: %d %+v", code, blocked)
+	}
+	if code := h.do("DELETE", "/api/blocked-machines/m1", nil, nil); code != http.StatusNoContent {
+		t.Fatalf("unblock: %d", code)
+	}
+	if code := register("m1"); code != 200 {
+		t.Fatalf("unblocked machine: %d", code)
+	}
+
+	// Per-IP rate limit: 3 registrations so far, the limit is 10 per window.
+	for i := 0; i < 7; i++ {
+		register("x" + strconv.Itoa(i))
+	}
+	if code := register("over"); code != http.StatusTooManyRequests {
+		t.Fatalf("rate limit: %d, want 429", code)
+	}
+
+	var entries []audit.Entry
+	h.do("GET", "/api/audit", nil, &entries)
+	seen := map[string]bool{}
+	for _, e := range entries {
+		seen[e.Action] = true
+	}
+	for _, a := range []string{audit.ActionBlockDevice, audit.ActionUnblockDevice} {
+		if !seen[a] {
+			t.Errorf("audit missing %s", a)
+		}
 	}
 }

@@ -88,6 +88,11 @@ func RunSessionHelper(in io.Reader, out io.Writer, d platform.Desktop, user stri
 	}
 }
 
+// refreshEvery forces a full frame even when nothing changed: it repaints
+// tiles a slow viewer dropped and is the heartbeat the console uses to tell
+// an idle screen from a dead stream.
+var refreshEvery = 10 * time.Second
+
 // streamer runs the capture loop while a viewer is watching.
 type streamer struct {
 	d platform.Desktop
@@ -132,6 +137,7 @@ func (s *streamer) loop(quit, done chan struct{}) {
 	var scaled *image.RGBA
 	var lastW, lastH int
 	lastErr := ""
+	lastKey := time.Now()
 	for {
 		s.mu.Lock()
 		p := s.params
@@ -164,7 +170,11 @@ func (s *streamer) loop(quit, done chan struct{}) {
 			s.keyframe.Store(true)
 		}
 		enc.Quality = p.Quality
-		tiles, err := enc.Encode(frame, s.keyframe.Swap(false))
+		key := s.keyframe.Swap(false) || time.Since(lastKey) >= refreshEvery
+		if key {
+			lastKey = time.Now()
+		}
+		tiles, err := enc.Encode(frame, key)
 		if err == nil {
 			for _, t := range tiles {
 				if s.w.Binary(t) != nil {

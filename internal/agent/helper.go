@@ -10,11 +10,12 @@ import (
 
 	"github.com/icarrr/proctornode/internal/helperipc"
 	"github.com/icarrr/proctornode/internal/platform"
+	"github.com/icarrr/proctornode/internal/protocol"
 )
 
 // supervisor keeps one session helper running in the active user session,
 // restarts it when it dies or the user changes, and re-applies the desired
-// lock state every time a helper starts.
+// lock and screen-capture state every time a helper starts.
 type supervisor struct {
 	a    *Agent
 	poll time.Duration
@@ -34,6 +35,10 @@ type supervisor struct {
 	failures int
 	retryAt  time.Time
 	onFrame  func(helperipc.Frame) // screen frames and info (MVP 3)
+	// screen is the desired capture while a console viewer watches (nil =
+	// none). Like lock it is desired state, so a helper that starts later
+	// (student logs in, helper respawns) starts streaming by itself.
+	screen *helperipc.ScreenRequest
 }
 
 type helperConn struct {
@@ -150,6 +155,7 @@ func (s *supervisor) readLoop(hc *helperConn) {
 
 	s.mu.Lock()
 	wasCurrent := s.cur == hc
+	watched := s.screen != nil
 	if wasCurrent {
 		s.cur = nil
 		s.caps, s.locked = helperipc.Caps{}, false
@@ -164,6 +170,9 @@ func (s *supervisor) readLoop(hc *helperConn) {
 	s.mu.Unlock()
 	if wasCurrent {
 		s.a.Log.Warn("session helper exited; restarting")
+		if watched { // the frozen last frame must not look live
+			s.a.emit(protocol.EventScreenInfo, protocol.ScreenInfo{Error: "Desktop helper restarting (user logged out?)…"})
+		}
 		s.a.stateChanged()
 		select {
 		case s.kick <- struct{}{}:
@@ -183,6 +192,12 @@ func (s *supervisor) handle(hc *helperConn, f helperipc.Frame) {
 		// Re-apply the desired state: survives helper restarts and reboots.
 		if st, err := s.a.Store.Load(); err == nil && h.Caps.Lock {
 			hc.w.JSON(helperipc.TLock, helperipc.LockRequest{Locked: st.Locked, Message: st.LockMessage})
+		}
+		s.mu.Lock()
+		screen := s.screen
+		s.mu.Unlock()
+		if screen != nil && h.Caps.Screen {
+			hc.w.JSON(helperipc.TScreenStart, *screen)
 		}
 	case helperipc.TLockState:
 		var ls helperipc.LockState
@@ -228,6 +243,42 @@ func (s *supervisor) stop(hc *helperConn) {
 	case <-time.After(3 * time.Second):
 		hc.proc.Kill()
 	}
+}
+
+// SetScreen stores the desired capture (nil stops it) and applies it if a
+// helper is running. Without one it reports why; the helper picks the
+// request up when it starts.
+func (s *supervisor) SetScreen(p *helperipc.ScreenRequest) (running bool, note string, err error) {
+	s.mu.Lock()
+	s.screen = p
+	hc, caps, hasSess, sess := s.cur, s.caps, s.hasSess, s.session
+	s.mu.Unlock()
+	if hc == nil {
+		if p == nil {
+			return false, "", nil
+		}
+		return false, screenNote(hasSess, sess), nil
+	}
+	if p == nil {
+		return true, "", hc.w.JSON(helperipc.TScreenStop, nil)
+	}
+	if !caps.Screen {
+		// Helper still starting (no hello yet): the hello handler sends it.
+		return false, "starting desktop helper", nil
+	}
+	return true, "", hc.w.JSON(helperipc.TScreenStart, *p)
+}
+
+func screenNote(hasSess bool, sess platform.Session) string {
+	switch {
+	case !hasSess:
+		return "No user logged in; the screen shows after login"
+	case sess.Kind == platform.SessionWayland:
+		return "Wayland session: screen capture needs an X11 (Xorg) session"
+	case !sess.HasDesktop():
+		return "No graphical desktop in the active session"
+	}
+	return "Starting desktop helper…"
 }
 
 // SetLock stores the desired state and applies it if a helper is running.

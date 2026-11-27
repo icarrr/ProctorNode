@@ -2,6 +2,47 @@ import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Device, Room, Status } from '../types'
 
+/**
+ * Freshness of a screen stream: a pulsing LIVE dot, or "Not updating · 40 s"
+ * when no frame arrived for longer than the agents' refresh interval allows.
+ */
+export function Freshness({ age, stale }: { age?: number; stale: number }) {
+  if (age === undefined) return null
+  if (age <= stale) return <span class="fresh fresh-live">LIVE</span>
+  return <span class="fresh fresh-stale">Not updating · {Math.round(age / 1000)} s</span>
+}
+
+/** Window event: the signed-in operator's account changed (renamed). */
+export const ME_CHANGED = 'pn:me-changed'
+
+/** Light/dark switch; same storage key as the landing page's theme-toggle.js. */
+export function ThemeToggle({ class: cls = '' }: { class?: string }) {
+  const root = document.documentElement
+  const [dark, setDark] = useState(root.dataset.theme === 'dark')
+  const next = dark ? 'light' : 'dark'
+  return (
+    <button
+      type="button"
+      class={`theme-btn ${cls}`}
+      title={`Switch to ${next} theme`}
+      aria-label={`Switch to ${next} theme`}
+      onClick={() => {
+        root.dataset.theme = next
+        try {
+          localStorage.setItem('theme', next)
+        } catch {
+          // storage blocked: the choice still applies to this page
+        }
+        setDark(!dark)
+      }}
+    >
+      <svg aria-hidden="true">
+        <use href={`/brand/icons.svg#${dark ? 'sun' : 'moon'}`} />
+      </svg>
+    </button>
+  )
+}
+
 export function StatusBadge({ device }: { device: Pick<Device, 'status' | 'approved'> }) {
   if (!device.approved) return <span class="badge badge-pending">Pending</span>
   const label: Record<Status, string> = { online: 'Online', warning: 'Warning', offline: 'Offline' }

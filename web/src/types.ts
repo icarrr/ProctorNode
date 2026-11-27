@@ -67,13 +67,12 @@ export interface AuditEntry {
   result: string
 }
 
-export interface EnrollmentToken {
-  id: number
-  label: string
-  expires_at: number | null
-  revoked: boolean
-  uses: number
-  created_at: number
+/** A machine an operator blocked: its agent cannot register until unblocked. */
+export interface BlockedMachine {
+  machine_id: string
+  hostname: string
+  blocked_by: string
+  blocked_at: number
 }
 
 export interface User {
@@ -88,6 +87,8 @@ export interface ServerInfo {
   urls: string[]
   /** Agent builds the console can hand out for one-line setup, e.g. "linux-amd64". */
   agent_platforms: string[]
+  /** One-line setup commands; absent when the console knows no address. */
+  setup?: SetupCommands
 }
 
 /** One-liners that download and install the agent from this console. */
@@ -95,6 +96,8 @@ export interface SetupCommands {
   url: string
   linux: string
   windows: string
+  /** Setup page to open on an unmanaged Chromebook (plain HTTP); absent when unavailable. */
+  chromebook?: string
 }
 
 export interface ProcessInfo {

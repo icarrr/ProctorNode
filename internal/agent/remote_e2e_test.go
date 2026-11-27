@@ -22,10 +22,9 @@ import (
 func TestRemoteScreenEndToEnd(t *testing.T) {
 	c := newConsole(t)
 	ctx := context.Background()
-	token, _, _ := c.auth.CreateEnrollmentToken(ctx, "test", 0)
 	statePath := filepath.Join(t.TempDir(), "overlay")
 
-	store, _ := runAgent(t, State{ServerURL: c.ts.URL, EnrollmentToken: token}, func(a *Agent) {
+	store, _ := runAgent(t, State{ServerURL: c.ts.URL}, func(a *Agent) {
 		a.Capabilities = func() protocol.Capabilities {
 			return protocol.Capabilities{Monitoring: true, Lock: true, Screen: true, Input: true}
 		}

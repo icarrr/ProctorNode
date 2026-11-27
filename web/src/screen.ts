@@ -14,11 +14,17 @@ export interface StreamState {
 
 export type Profile = 'thumb' | 'focus'
 
+/**
+ * Agents send a full frame at least every 10 s even when nothing changes, so
+ * a stream that has been quiet for longer than this is stuck, not idle.
+ */
+export const STALE_MS = 25_000
+
 /** Draws tiles onto one canvas; drops tiles older than one already drawn at the same spot. */
 class Compositor {
   private ctx: CanvasRenderingContext2D | null
   private seen = new Map<number, number>()
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')
   }
   resize(w: number, h: number) {
@@ -46,6 +52,8 @@ interface Hook {
   send: (msg: object) => void
   /** Last remote-control event for the caller to react to. */
   remote: { type: string; device_id: string; error?: string; reason?: string } | null
+  /** Milliseconds since the last frame per streaming device, refreshed every second. */
+  ages: Record<string, number>
 }
 
 export function useScreens(deviceIds: string[], profile: Profile): Hook {
@@ -57,6 +65,9 @@ export function useScreens(deviceIds: string[], profile: Profile): Hook {
   const compositors = useRef(new Map<string, Compositor>())
   const streamToDevice = useRef(new Map<number, string>())
   const pendingSize = useRef(new Map<string, [number, number]>())
+  const lastFrame = useRef(new Map<string, number>()) // not state: tiles arrive far too often to re-render
+  const refs = useRef(new Map<string, (el: HTMLCanvasElement | null) => void>())
+  const [ages, setAges] = useState<Record<string, number>>({})
 
   useEffect(() => {
     if (deviceIds.length === 0) return
@@ -75,6 +86,7 @@ export function useScreens(deviceIds: string[], profile: Profile): Hook {
           const v = new DataView(ev.data)
           if (ev.data.byteLength < 16) return
           const id = streamToDevice.current.get(v.getUint16(2))
+          if (id) lastFrame.current.set(id, Date.now())
           const c = id && compositors.current.get(id)
           if (c) c.tile(v.getUint32(4), v.getUint16(8), v.getUint16(10), new Blob([ev.data.slice(16)], { type: 'image/jpeg' }))
           return
@@ -94,9 +106,10 @@ export function useScreens(deviceIds: string[], profile: Profile): Hook {
               break
             }
             update(id, { width: msg.width, height: msg.height, error: undefined })
+            lastFrame.current.set(id, Date.now()) // (re)started: give it a full interval before calling it stale
             const c = compositors.current.get(id)
+            pendingSize.current.set(id, [msg.width, msg.height]) // for a canvas attached later
             if (c) c.resize(msg.width, msg.height)
-            else pendingSize.current.set(id, [msg.width, msg.height])
             break
           }
           case 'screen.error': {
@@ -117,8 +130,27 @@ export function useScreens(deviceIds: string[], profile: Profile): Hook {
       }
     }
     open()
+
+    // Freshness: once a second, publish frame ages and ask a stuck stream for
+    // a keyframe (at most once per stale period; the console rate-limits too).
+    const asked = new Map<string, number>()
+    const ticker = window.setInterval(() => {
+      const now = Date.now()
+      const next: Record<string, number> = {}
+      for (const [id, t] of lastFrame.current) {
+        next[id] = now - t
+        if (now - t > STALE_MS && now - (asked.get(id) ?? 0) > STALE_MS && wsRef.current?.readyState === WebSocket.OPEN) {
+          asked.set(id, now)
+          wsRef.current.send(JSON.stringify({ type: 'keyframe', device_id: id }))
+        }
+      }
+      setAges(next)
+    }, 1000)
+
     return () => {
       closed = true
+      clearInterval(ticker)
+      lastFrame.current.clear()
       clearTimeout(retry)
       wsRef.current?.close()
       wsRef.current = null
@@ -126,21 +158,27 @@ export function useScreens(deviceIds: string[], profile: Profile): Hook {
     }
   }, [key, profile])
 
-  const attach = (deviceId: string) => (el: HTMLCanvasElement | null) => {
-    if (!el) {
-      compositors.current.delete(deviceId)
-      return
+  // One stable callback per device: a fresh function each render would make
+  // Preact detach and re-attach the canvas on every live update. A null call
+  // is ignored; a different canvas for the device replaces the compositor.
+  const attach = (deviceId: string) => {
+    let cb = refs.current.get(deviceId)
+    if (!cb) {
+      cb = (el: HTMLCanvasElement | null) => {
+        if (!el || compositors.current.get(deviceId)?.canvas === el) return
+        const c = new Compositor(el)
+        compositors.current.set(deviceId, c)
+        const size = pendingSize.current.get(deviceId)
+        if (size) c.resize(size[0], size[1])
+      }
+      refs.current.set(deviceId, cb)
     }
-    if (compositors.current.get(deviceId)) return
-    const c = new Compositor(el)
-    compositors.current.set(deviceId, c)
-    const size = pendingSize.current.get(deviceId)
-    if (size) c.resize(size[0], size[1])
+    return cb
   }
 
   const send = (msg: object) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send(JSON.stringify(msg))
   }
 
-  return { attach, states, connected, send, remote }
+  return { attach, states, connected, send, remote, ages }
 }

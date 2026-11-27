@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Agent } from '../src/agent.js'
-import { b64url, cleanName } from '../src/protocol.js'
+import { b64url, buildBlockRules, cleanName, frameHeader } from '../src/protocol.js'
 
 class FakeWS {
   static last = null
@@ -9,6 +9,7 @@ class FakeWS {
     this.url = url
     this.protocols = protocols
     this.sent = []
+    this.binary = []
     this.readyState = 0
     FakeWS.last = this
   }
@@ -16,8 +17,9 @@ class FakeWS {
     this.readyState = 1
     this.onopen?.()
   }
-  send(text) {
-    this.sent.push(JSON.parse(text))
+  send(data) {
+    if (typeof data === 'string') this.sent.push(JSON.parse(data))
+    else this.binary.push(data)
   }
   receive(msg) {
     return this.onmessage?.({ data: JSON.stringify(msg) })
@@ -32,11 +34,11 @@ const tick = () => new Promise((r) => setTimeout(r, 5))
 
 function makeDeps(overrides = {}) {
   const local = {}
-  const calls = { lock: [], downloads: [], fetch: [] }
+  const calls = { lock: [], downloads: [], fetch: [], enforce: [], redirect: [] }
   let cpuSample = 0
   const deps = {
     storage: {
-      managed: async () => ({ server_url: 'https://console.local:8443/', enrollment_token: 'tok-1' }),
+      managed: async () => ({ server_url: 'https://console.local:8443/' }),
       get: async (keys) => Object.fromEntries(keys.filter((k) => k in local).map((k) => [k, local[k]])),
       set: async (obj) => Object.assign(local, obj),
       remove: async (keys) => keys.forEach((k) => delete local[k]),
@@ -50,7 +52,15 @@ function makeDeps(overrides = {}) {
       },
       memory: async () => ({ capacity: 8e9, availableCapacity: 2e9 }),
     },
-    tabs: { list: async () => [{ id: 7, title: 'Exam', url: 'https://exam.example/' }] },
+    tabs: {
+      list: async () => [{ id: 7, title: 'Exam', url: 'https://exam.example/' }],
+      redirect: async (id, host) => calls.redirect.push([id, host]),
+    },
+    web: {
+      enforce: async (rules) => calls.enforce.push(rules),
+      blockedUrl: () => 'chrome-extension://pn/blocked.html',
+    },
+    screen: { capture: async () => ({ bytes: new Uint8Array([0xff, 0xd8]), width: 640, height: 360, key: 'a' }) },
     lock: {
       locked: false,
       async set(l, m) {
@@ -114,8 +124,17 @@ test('registers, authenticates via subprotocol and says hello', async () => {
   const hello = ws.sent.find((m) => m.type === 'hello')
   assert.equal(hello.payload.os, 'chromeos')
   assert.equal(hello.payload.capabilities.processes, true)
-  assert.equal(hello.payload.capabilities.screen, false)
+  assert.equal(hello.payload.capabilities.screen, true)
+  assert.equal(hello.payload.capabilities.input, false)
   assert.ok(ws.sent.some((m) => m.type === 'heartbeat'))
+})
+
+test('plain-HTTP console (unmanaged Chromebook) uses ws://', async () => {
+  const { deps, calls } = makeDeps()
+  deps.storage.managed = async () => ({ server_url: 'http://192.168.1.10:8080' })
+  const { ws } = await connected(deps)
+  assert.equal(calls.fetch[0].url, 'http://192.168.1.10:8080/api/agent/register')
+  assert.equal(ws.url, 'ws://192.168.1.10:8080/api/agent/ws')
 })
 
 test('telemetry computes CPU from counter deltas', async () => {
@@ -229,4 +248,117 @@ test('policy.set stores the policy and new violations are reported once', async 
   assert.equal(violations.length, 1)
   assert.equal(violations[0].payload.data.name, 'chat.openai.com')
   assert.deepEqual((await agent.telemetry()).violations, ['chat.openai.com'])
+})
+
+test('frameHeader matches protocol.FrameHeader', () => {
+  const b = frameHeader({ seq: 258, w: 640, h: 360 })
+  assert.deepEqual([...b], [1, 1, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2, 128, 1, 104])
+})
+
+test('screen: start sends info and whole-frame tiles; duplicates skipped until a keyframe', async () => {
+  const { deps } = makeDeps()
+  let clock = 1000
+  deps.now = () => clock
+  let key = 'a'
+  deps.screen.capture = async ({ width }) => ({ bytes: new Uint8Array([9, 9, 9]), width, height: 360, key })
+  const { agent, ws } = await connected(deps)
+  await ws.receive({ type: 'command', id: 's1', payload: { action: 'screen.start', params: { width: 640, fps: 5, quality: 55 } } })
+  assert.equal(ws.sent.find((m) => m.id === 's1').payload.ok, true)
+
+  await agent.captureTick()
+  const info = ws.sent.filter((m) => m.type === 'event' && m.payload.kind === 'screen.info')
+  assert.deepEqual(info.map((m) => m.payload.data), [{ width: 640, height: 360 }])
+  assert.equal(ws.binary.length, 1)
+  assert.deepEqual([...ws.binary[0]], [...frameHeader({ seq: 1, w: 640, h: 360 }), 9, 9, 9])
+
+  await agent.captureTick() // same picture
+  assert.equal(ws.binary.length, 1)
+  clock += 10000 // idle screen: still one frame per refresh interval as a heartbeat
+  await agent.captureTick()
+  assert.equal(ws.binary.length, 2)
+  ws.binary.pop()
+  await ws.receive({ type: 'command', id: 's2', payload: { action: 'screen.keyframe' } })
+  await agent.captureTick()
+  assert.equal(ws.binary.length, 2)
+  key = 'b'
+  await agent.captureTick()
+  assert.equal(ws.binary.length, 3)
+
+  await ws.receive({ type: 'command', id: 's3', payload: { action: 'screen.stop' } })
+  await agent.captureTick()
+  assert.equal(ws.binary.length, 3)
+  assert.equal(agent.screen, null)
+})
+
+test('screen: capture error is reported once, then recovers', async () => {
+  const { deps } = makeDeps()
+  let broken = true
+  deps.screen.capture = async () => {
+    if (broken) throw new Error('Cannot access contents of url "chrome://settings/"')
+    return { bytes: new Uint8Array([1]), width: 640, height: 400, key: 'x' }
+  }
+  const { agent, ws } = await connected(deps)
+  await ws.receive({ type: 'command', id: 's1', payload: { action: 'screen.start', params: { width: 640, fps: 5 } } })
+  await agent.captureTick()
+  await agent.captureTick()
+  const infos = () => ws.sent.filter((m) => m.type === 'event' && m.payload.kind === 'screen.info').map((m) => m.payload.data)
+  assert.equal(infos().length, 1)
+  assert.ok(infos()[0].error)
+  broken = false
+  await agent.captureTick()
+  assert.deepEqual(infos()[1], { width: 640, height: 400 })
+  assert.equal(ws.binary.length, 1)
+  ws.close(1006)
+  assert.equal(agent.screen, null)
+})
+
+test('buildBlockRules: allowlist, blocklist, inactive', () => {
+  const blocked = 'chrome-extension://pn/blocked.html'
+  assert.deepEqual(buildBlockRules(null, 'h', blocked), [])
+  assert.deepEqual(buildBlockRules({ exam_id: 1, active: false, mode: 'allowlist', urls: ['a.com'] }, 'h', blocked), [])
+  assert.deepEqual(buildBlockRules({ exam_id: 1, active: true, mode: 'blocklist', urls: [] }, 'h', blocked), [])
+
+  const allow = buildBlockRules({ exam_id: 1, active: true, mode: 'allowlist', urls: ['*.example.com'] }, '10.0.0.5', blocked)
+  const matches = (r, url) => new RegExp(r.condition.regexFilter).test(url)
+  const [catchAll, frames, ...allows] = allow
+  assert.equal(catchAll.action.redirect.regexSubstitution, blocked + '?host=\\1')
+  assert.ok(matches(catchAll, 'https://[::1]/') && matches(catchAll, 'http://user@evil.com/'))
+  assert.equal(frames.action.type, 'block')
+  assert.ok(allows.every((r) => r.priority > catchAll.priority && r.action.type === 'allow'))
+  const allowed = (url) => allows.some((r) => matches(r, url))
+  assert.ok(allowed('https://www.example.com/test'))
+  assert.ok(allowed('http://10.0.0.5:8080/api'))
+  assert.ok(!allowed('https://evil.com/www.example.com/'))
+  assert.ok(!allowed('https://www.example.com.evil.io/'))
+  assert.ok(!allowed('https://example.com/'))
+
+  const block = buildBlockRules({ exam_id: 1, active: true, mode: 'blocklist', urls: ['chat.openai.com', '10.0.0.*'] }, '10.0.0.5', blocked)
+  assert.equal(block.length, 2) // the console host is never blocked
+  assert.ok(matches(block[0], 'https://chat.openai.com/c/1') && !matches(block[0], 'https://openai.com/'))
+  assert.equal(new Set(block.map((r) => r.id)).size, block.length)
+})
+
+test('policy: running exam enforces rules and redirects open tabs; finishing clears them', async () => {
+  const { deps, calls } = makeDeps()
+  deps.tabs.list = async () => [
+    { id: 1, url: 'https://docs.example.com/exam' },
+    { id: 2, url: 'https://chat.openai.com/' },
+    { id: 3, url: 'https://console.local:8443/' },
+    { id: 4, url: 'chrome-extension://pn/blocked.html?host=games.io' },
+  ]
+  const { ws } = await connected(deps)
+  assert.deepEqual(calls.enforce, [[]]) // start-up reconciles: nothing stored → no rules
+
+  const params = { exam_id: 4, active: true, mode: 'allowlist', urls: ['*.example.com'] }
+  await ws.receive({ type: 'command', id: 'p1', payload: { action: 'policy.set', params } })
+  await tick()
+  assert.ok(calls.enforce.at(-1).length > 0)
+  assert.deepEqual(calls.redirect, [[2, 'chat.openai.com']]) // the console and blocked tabs are left alone
+  const hosts = ws.sent.filter((m) => m.type === 'event' && m.payload.kind === 'policy.violation').map((m) => m.payload.data.name)
+  assert.ok(hosts.includes('games.io')) // a blocked attempt still raises an alert
+
+  await ws.receive({ type: 'command', id: 'p2', payload: { action: 'policy.set', params: { ...params, active: false } } })
+  await tick()
+  assert.deepEqual(calls.enforce.at(-1), [])
+  assert.equal(calls.redirect.length, 1)
 })

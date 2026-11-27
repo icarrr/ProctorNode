@@ -1,20 +1,19 @@
 // Opt-in compatibility test against a real console:
-//   PN_LIVE_URL=http://localhost:8080 PN_LIVE_TOKEN=<enrollment token> npm test
+//   PN_LIVE_URL=http://localhost:8080 npm test
 // Uses Node's real WebSocket and fetch; only Chrome APIs are faked.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Agent } from '../src/agent.js'
 
 const url = process.env.PN_LIVE_URL
-const token = process.env.PN_LIVE_TOKEN
 
-test('enrols and stays connected to a real console', { skip: !url || !token }, async () => {
+test('enrols and stays connected to a real console', { skip: !url }, async () => {
   const local = {}
   const logs = []
   const timers = new Set()
   const agent = new Agent({
     storage: {
-      managed: async () => ({ server_url: url, enrollment_token: token }),
+      managed: async () => ({ server_url: url }),
       get: async (keys) => Object.fromEntries(keys.filter((k) => k in local).map((k) => [k, local[k]])),
       set: async (obj) => Object.assign(local, obj),
       remove: async (keys) => keys.forEach((k) => delete local[k]),

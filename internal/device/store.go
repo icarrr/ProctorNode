@@ -19,7 +19,15 @@ var (
 	ErrNotFound     = errors.New("not found")
 	ErrNameRequired = errors.New("name is required")
 	ErrNameTaken    = errors.New("name already in use")
+	// ErrBlocked: an operator blocked this machine, so it may not register.
+	ErrBlocked = errors.New("this machine is blocked by an operator")
+	// ErrTooManyPending: the pending queue is full, so a new machine may not register.
+	ErrTooManyPending = errors.New("too many devices awaiting approval; approve or reject some first")
 )
+
+// MaxPending caps unapproved devices. Enrollment is open to the LAN, so this
+// keeps a flood of fake registrations from filling the database.
+const MaxPending = 500
 
 // Device is the persistent record plus the live fields filled by Registry.
 type Device struct {
@@ -94,14 +102,25 @@ func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 
 // Register creates a pending device, or re-registers a known machine.
 // It returns the device id and a fresh secret token (shown only once).
+// Anyone on the network may register; only an operator can approve.
 //
 // Re-registration rotates the token and resets approval while keeping the
-// name and room: a valid enrollment token plus a copied machine id must not be
-// enough to take over an approved device silently.
+// name and room: a copied machine id must not be enough to take over an
+// approved device silently. At worst it sends the device back to pending.
 func (s *Store) Register(ctx context.Context, r Registration) (id, token string, err error) {
 	r.MachineID = strings.TrimSpace(r.MachineID)
 	if r.MachineID == "" {
 		return "", "", errors.New("machine_id is required")
+	}
+	if len(r.MachineID) > 256 {
+		return "", "", errors.New("machine_id is too long")
+	}
+	var blocked int
+	if err := s.DB.QueryRowContext(ctx, "SELECT count(*) FROM blocked_machines WHERE machine_id = ?", r.MachineID).Scan(&blocked); err != nil {
+		return "", "", fmt.Errorf("register device: %w", err)
+	}
+	if blocked > 0 {
+		return "", "", ErrBlocked
 	}
 	if r.AgentType == "" {
 		r.AgentType = "native"
@@ -112,6 +131,13 @@ func (s *Store) Register(ctx context.Context, r Registration) (id, token string,
 	err = s.DB.QueryRowContext(ctx, "SELECT id FROM devices WHERE machine_id = ?", r.MachineID).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
+		var pending int
+		if err := s.DB.QueryRowContext(ctx, "SELECT count(*) FROM devices WHERE approved = 0").Scan(&pending); err != nil {
+			return "", "", fmt.Errorf("register device: %w", err)
+		}
+		if pending >= MaxPending {
+			return "", "", ErrTooManyPending
+		}
 		id = newDeviceID()
 		name := r.Hostname
 		if name == "" {
@@ -239,6 +265,81 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// Blocked machines -------------------------------------------------------------
+
+// BlockedMachine is a machine that may not register.
+type BlockedMachine struct {
+	MachineID string `json:"machine_id"`
+	Hostname  string `json:"hostname"`
+	BlockedBy string `json:"blocked_by"`
+	BlockedAt int64  `json:"blocked_at"`
+}
+
+// Block removes a device and blocks its machine id, so its agent cannot
+// register again until Unblock. Returns the removed device.
+func (s *Store) Block(ctx context.Context, id, by string) (Device, error) {
+	d, err := s.Get(ctx, id)
+	if err != nil {
+		return d, err
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return d, err
+	}
+	defer tx.Rollback()
+	var machineID string
+	if err := tx.QueryRowContext(ctx, "SELECT machine_id FROM devices WHERE id = ?", id).Scan(&machineID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return d, ErrNotFound
+		}
+		return d, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO blocked_machines(machine_id, hostname, blocked_by, blocked_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(machine_id) DO UPDATE SET hostname = excluded.hostname, blocked_by = excluded.blocked_by, blocked_at = excluded.blocked_at`,
+		machineID, d.Hostname, by, s.Now().Unix()); err != nil {
+		return d, err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM devices WHERE id = ?", id); err != nil {
+		return d, err
+	}
+	return d, tx.Commit()
+}
+
+// ListBlocked returns blocked machines, newest first.
+func (s *Store) ListBlocked(ctx context.Context) ([]BlockedMachine, error) {
+	rows, err := s.DB.QueryContext(ctx,
+		"SELECT machine_id, hostname, blocked_by, blocked_at FROM blocked_machines ORDER BY blocked_at DESC, machine_id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []BlockedMachine{}
+	for rows.Next() {
+		var b BlockedMachine
+		if err := rows.Scan(&b.MachineID, &b.Hostname, &b.BlockedBy, &b.BlockedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, b)
+	}
+	return list, rows.Err()
+}
+
+// Unblock lets a machine register again. Returns the removed entry.
+func (s *Store) Unblock(ctx context.Context, machineID string) (BlockedMachine, error) {
+	b := BlockedMachine{MachineID: machineID}
+	err := s.DB.QueryRowContext(ctx, "SELECT hostname, blocked_by, blocked_at FROM blocked_machines WHERE machine_id = ?", machineID).
+		Scan(&b.Hostname, &b.BlockedBy, &b.BlockedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, ErrNotFound
+	}
+	if err != nil {
+		return b, err
+	}
+	_, err = s.DB.ExecContext(ctx, "DELETE FROM blocked_machines WHERE machine_id = ?", machineID)
+	return b, err
 }
 
 // Rooms ----------------------------------------------------------------------

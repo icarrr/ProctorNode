@@ -185,7 +185,10 @@ export function ExamForm(props: {
             <textarea rows={7} value={urls} onInput={(x) => setUrls(x.currentTarget.value)} />
           </label>
         </div>
-        <p class="hint">Alerts only: applications are never closed automatically.</p>
+        <p class="hint">
+          Apps: alerts only, applications are never closed automatically. Websites: while the exam is running,
+          Chromebooks also block them (allow-list blocks every unlisted site) and alert on attempts.
+        </p>
       </fieldset>
 
       <fieldset class="fieldset">

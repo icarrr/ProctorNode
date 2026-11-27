@@ -182,3 +182,25 @@ func TestHelperStreamsScaledTilesAndHandlesRemote(t *testing.T) {
 		t.Fatalf("not cleaned up: banner=%q locked=%v", d.banner, d.locked)
 	}
 }
+
+func TestHelperRefreshesIdleScreen(t *testing.T) {
+	old := refreshEvery
+	refreshEvery = 300 * time.Millisecond
+	t.Cleanup(func() { refreshEvery = old })
+
+	h := startHelper(t, &fakeDesktop{})
+	h.expect(t, "hello", isType(helperipc.THello))
+	h.toHelper.JSON(helperipc.TScreenStart, protocol.ScreenParams{Width: 640, FPS: 20, Quality: 50})
+	for i := 0; i < 60; i++ {
+		h.expect(t, "first keyframe tile", isTile)
+	}
+	// Nothing changes on screen, yet a full frame follows: the heartbeat that
+	// repaints dropped tiles and tells the console the stream is alive.
+	start := time.Now()
+	for i := 0; i < 60; i++ {
+		h.expect(t, "refresh tile", isTile)
+	}
+	if d := time.Since(start); d < 200*time.Millisecond {
+		t.Fatalf("refresh came after %v; an idle screen should send nothing in between", d)
+	}
+}

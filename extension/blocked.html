@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Site blocked</title>
+    <style>
+      /* Obsidian dark, as on the console (the extension can't load /brand/ assets). */
+      :root { color-scheme: dark; --bg: #0b0f19; --surface: rgb(30 41 59 / 0.55); --line: rgb(255 255 255 / 0.08);
+        --ink: #f9fafb; --ink-2: #cbd5e1; --muted: #9ca3af; --bad: #f43f5e; --bad-soft: rgb(244 63 94 / 0.14);
+        --gradient: linear-gradient(135deg, #6366f1, #8b5cf6); }
+      html, body { margin: 0; height: 100%; color: var(--ink); font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      body {
+        display: grid; place-items: center; text-align: center; padding: 1rem; box-sizing: border-box;
+        background: radial-gradient(1100px 560px at 0% -10%, rgb(99 102 241 / 0.14), transparent 60%),
+          radial-gradient(900px 480px at 100% 0%, rgb(139 92 246 / 0.1), transparent 60%), var(--bg);
+      }
+      main { max-width: 640px; padding: 2.5rem 2rem; border: 1px solid var(--line); border-radius: 18px; background: var(--surface);
+        box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.7); }
+      h1 { font-size: 2.4rem; letter-spacing: -0.02em; margin: 0 0 1rem; background: var(--gradient);
+        -webkit-background-clip: text; background-clip: text; color: transparent; }
+      p { font-size: 1.15rem; margin: 0 0 .5rem; color: var(--ink-2); }
+      p.small { font-size: .95rem; color: var(--muted); margin-top: 1rem; }
+      code { font: .95em ui-monospace, Menlo, monospace; color: var(--bad); background: var(--bad-soft);
+        border-radius: 6px; padding: 2px 8px; word-break: break-all; box-shadow: 0 0 16px rgb(244 63 94 / 0.4); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Site blocked</h1>
+      <p><code id="host">This site</code> isn't allowed during the exam.</p>
+      <p class="small">Go back to your exam tab. Your proctor can see blocked attempts.</p>
+    </main>
+    <script src="blocked.js"></script>
+  </body>
+</html>

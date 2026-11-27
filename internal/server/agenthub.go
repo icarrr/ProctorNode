@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -95,14 +96,16 @@ func (h *agentHub) sendWelcome(ctx context.Context, d device.Device) {
 
 // Registration ----------------------------------------------------------------
 
+// registerRequest is what an agent sends to enroll. Enrollment is open: there
+// is no token. A new device is pending until an operator approves it. Old
+// agents still send "enrollment_token"; it is ignored.
 type registerRequest struct {
-	EnrollmentToken string `json:"enrollment_token"`
-	MachineID       string `json:"machine_id"`
-	Hostname        string `json:"hostname"`
-	OS              string `json:"os"`
-	OSVersion       string `json:"os_version"`
-	Arch            string `json:"arch"`
-	AgentType       string `json:"agent_type"`
+	MachineID string `json:"machine_id"`
+	Hostname  string `json:"hostname"`
+	OS        string `json:"os"`
+	OSVersion string `json:"os_version"`
+	Arch      string `json:"arch"`
+	AgentType string `json:"agent_type"`
 }
 
 type registerResponse struct {
@@ -111,22 +114,36 @@ type registerResponse struct {
 }
 
 func (s *Server) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
-	var req registerRequest
-	if !decodeJSON(w, r, &req) {
+	ip := clientIP(r)
+	// Every attempt counts toward the per-IP limit, not just failures:
+	// the endpoint is open, so this is what keeps one host from flooding it.
+	if ok, wait := s.registerLimit.Allowed(ip); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeError(w, http.StatusTooManyRequests, "too many registrations from this address; try again later")
 		return
 	}
-	ip := clientIP(r)
-	if err := s.Auth.UseEnrollmentToken(r.Context(), req.EnrollmentToken); err != nil {
-		s.Audit.Record(r.Context(), audit.ActorSystem, audit.ActionDeviceRegistered, req.Hostname,
-			"invalid enrollment token, ip="+ip, audit.ResultFailure)
-		writeError(w, http.StatusUnauthorized, "invalid or expired enrollment token")
+	s.registerLimit.Fail(ip)
+
+	var req registerRequest
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	id, token, err := s.Devices.Register(r.Context(), device.Registration{
 		MachineID: req.MachineID, Hostname: req.Hostname, OS: req.OS, OSVersion: req.OSVersion,
 		Arch: req.Arch, AgentType: req.AgentType, IP: ip,
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, device.ErrBlocked):
+		s.Audit.Record(r.Context(), audit.ActorSystem, audit.ActionDeviceRegistered, req.Hostname,
+			"blocked machine, ip="+ip, audit.ResultFailure)
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	case errors.Is(err, device.ErrTooManyPending):
+		s.Audit.Record(r.Context(), audit.ActorSystem, audit.ActionDeviceRegistered, req.Hostname,
+			"pending queue full, ip="+ip, audit.ResultFailure)
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	case err != nil:
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

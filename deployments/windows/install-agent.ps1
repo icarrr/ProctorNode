@@ -1,11 +1,11 @@
 # Installs the ProctorNode Agent as a Windows service from a local binary (manual / offline
-# install). Normally, paste the one-line setup from the console (Settings → New token) instead.
+# install). Normally, paste the one-line setup from the console (Settings → Add devices) instead.
+# No token is needed: the device waits as pending until an operator approves it.
 # Run in an elevated PowerShell next to the agent binary:
-#   .\install-agent.ps1 -Server https://192.168.10.10:8443 -Token <token> -Fingerprint <fp>
+#   .\install-agent.ps1 -Server https://192.168.10.10:8443 -Fingerprint <fp>
 # Omit -Server to let the agent find the console by LAN discovery.
 param(
     [string]$Server = "",
-    [Parameter(Mandatory = $true)][string]$Token,
     [string]$Fingerprint = "",
     [string]$Binary = ".\proctornode-agent-windows-amd64.exe"
 )
@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Force -Path $dest | Out-Null
 $exe = Join-Path $dest "proctornode-agent.exe"
 Copy-Item $Binary $exe -Force
 
-$agentArgs = @("install", "--enroll-token", $Token)
+$agentArgs = @("install")
 if ($Server)      { $agentArgs += @("--server", $Server) }
 if ($Fingerprint) { $agentArgs += @("--fingerprint", $Fingerprint) }
 & $exe @agentArgs

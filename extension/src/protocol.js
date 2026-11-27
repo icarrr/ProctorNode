@@ -16,18 +16,28 @@ export const ACTION = {
   LOCK_SET: 'lock.set',
   FILE_FETCH: 'file.fetch',
   POLICY_SET: 'policy.set',
+  SCREEN_START: 'screen.start',
+  SCREEN_STOP: 'screen.stop',
+  SCREEN_KEYFRAME: 'screen.keyframe',
 }
 
 export const CODE = { UNSUPPORTED: 'unsupported', BAD_REQUEST: 'bad_request', ERROR: 'error' }
 
-export const EVENT = { FILE_PROGRESS: 'file.progress', POLICY_VIOLATION: 'policy.violation' }
+export const EVENT = { FILE_PROGRESS: 'file.progress', POLICY_VIOLATION: 'policy.violation', SCREEN_INFO: 'screen.info' }
+
+/**
+ * Host glob → regex source, unanchored. "*" and "?" match host characters
+ * only when `any` is a host class, so "*.example.com" can't swallow a path.
+ */
+function globSource(pattern, any = '.') {
+  return pattern.replace(/[.+^${}()|[\]\\*?]/g, (c) => (c === '*' ? any + '*' : c === '?' ? any : '\\' + c))
+}
 
 /** Case-insensitive host glob ("*.example.com", "docs.google.com"). */
 export function hostMatches(pattern, host) {
   const p = String(pattern).trim().toLowerCase()
   if (!p) return false
-  const re = new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$')
-  return re.test(String(host).toLowerCase())
+  return new RegExp('^' + globSource(p) + '$').test(String(host).toLowerCase())
 }
 
 /**
@@ -59,13 +69,70 @@ export function evaluateTabs(policy, tabs) {
   return out
 }
 
+/** Policy that blocks sites right now: ChromeOS enforces URL rules only while the exam runs. */
+export function enforcing(policy) {
+  if (!policy || !policy.exam_id || !policy.active) return false
+  return policy.mode === 'allowlist' || (policy.urls || []).length > 0
+}
+
+export const BLOCKED_PAGE = '/blocked.html'
+
+/**
+ * declarativeNetRequest dynamic rules for a running exam. Only page loads
+ * (main_frame, sub_frame) are judged, so allowed sites can still pull from
+ * CDNs. The console host is always allowed. Blocked pages land on
+ * `blockedUrl` (the extension's blocked.html) with ?host=. Empty when
+ * nothing is enforced.
+ */
+export function buildBlockRules(policy, consoleHost, blockedUrl) {
+  if (!enforcing(policy)) return []
+  const host = (p) => '(' + globSource(String(p).trim().toLowerCase(), '[^/?#@:]') + ')'
+  const page = (h) => '^https?://' + h + '(:[0-9]+)?([/?#]|$)'
+  const globs = (policy.urls || []).map((u) => String(u).trim()).filter(Boolean)
+  const redirect = blockedUrl
+    ? { type: 'redirect', redirect: { regexSubstitution: blockedUrl + '?host=\\1' } }
+    : { type: 'redirect', redirect: { extensionPath: BLOCKED_PAGE } }
+  const rules = []
+  let id = 1
+  const add = (priority, action, regexFilter, resourceTypes) =>
+    rules.push({ id: id++, priority, action, condition: { regexFilter, resourceTypes } })
+  if (policy.mode === 'allowlist') {
+    // Catch-all: any host form (IPv6, user@host) must hit it, so it is looser than page().
+    add(1, redirect, '^https?://(?:[^/?#@]*@)?([^/?#]+)', ['main_frame'])
+    add(1, { type: 'block' }, '^https?://', ['sub_frame'])
+    for (const g of consoleHost ? [...globs, consoleHost] : globs) add(2, { type: 'allow' }, page(host(g)), ['main_frame', 'sub_frame'])
+  } else {
+    for (const g of globs) {
+      if (consoleHost && hostMatches(g, consoleHost)) continue
+      add(1, redirect, page(host(g)), ['main_frame'])
+      add(1, { type: 'block' }, page(host(g)), ['sub_frame'])
+    }
+  }
+  return rules
+}
+
+/** 16-byte binary frame header, same layout as protocol.FrameHeader (Go). */
+export function frameHeader({ seq, w, h }) {
+  const b = new Uint8Array(16)
+  const v = new DataView(b.buffer)
+  v.setUint8(0, PROTOCOL_VERSION)
+  v.setUint8(1, 1) // FrameScreenTile; the whole frame travels as one tile at (0,0)
+  v.setUint16(2, 0) // stream id: the console stamps each viewer's own
+  v.setUint32(4, seq >>> 0)
+  v.setUint16(8, 0)
+  v.setUint16(10, 0)
+  v.setUint16(12, w)
+  v.setUint16(14, h)
+  return b
+}
+
 export const CAPABILITIES = {
   monitoring: true,
   processes: true, // reported as open tabs
   lock: true, // fullscreen lock window: a deterrent only
   power: false,
   file_transfer: true,
-  screen: false,
+  screen: true, // active browser tab only (chrome.tabs.captureVisibleTab)
   input: false,
   clipboard: false,
 }

@@ -139,9 +139,8 @@ func TestEnqueueDeduplicates(t *testing.T) {
 func TestAgentReceivesFileEndToEnd(t *testing.T) {
 	c := newConsole(t)
 	ctx := context.Background()
-	token, _, _ := c.auth.CreateEnrollmentToken(ctx, "test", 0)
 	filesDir := t.TempDir()
-	store, _ := runAgent(t, State{ServerURL: c.ts.URL, EnrollmentToken: token}, func(a *Agent) {
+	store, _ := runAgent(t, State{ServerURL: c.ts.URL}, func(a *Agent) {
 		a.FilesDir = filesDir
 	})
 	var id string
