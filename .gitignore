@@ -8,3 +8,7 @@ web/dist/*
 *.db-shm
 *.db-wal
 .DS_Store
+site/public/brand/
+site/node_modules/
+site/.vercel/
+site/.env*

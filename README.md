@@ -310,6 +310,17 @@ Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect to HTTPS, plus Chromebook se
   - agent for Windows and Linux (amd64 and arm64);
   - the extension as `proctornode-chromeos-agent.zip`;
   - `SHA256SUMS`.
+- **Download bundles:** `make dist bundles` packs one download per console platform into
+  `dist/bundles/` (console + every agent + the extension, so the one-line client setup works
+  straight after extracting). Windows gets `.zip`; Linux and macOS get `.tar.xz`, which is about half the size.
+- **Public website (`site/`):** a static page on Vercel (Root Directory `site`) that reuses the console's
+  brand assets (`site/build.sh` copies them). Pushing a `v*` tag runs `.github/workflows/release.yml`:
+  the full CI suite, then `make dist bundles`, then an upload to Vercel Blob. The upload is done by
+  `site/scripts/upload-release.mjs` and needs the repo secret `BLOB_READ_WRITE_TOKEN`. The page fetches
+  `releases/latest.json` straight from the store (`<meta name="release-manifest">` in `site/public/index.html`;
+  the same host is allowed in `connect-src` in `site/vercel.json`).
+  Deploy by hand: in `site/`, `npx vercel@65.15.0 build --prod`, then `deploy --prebuilt --prod`. Building locally
+  lets `build.sh` reach `../internal`.
 
 ## Operations
 

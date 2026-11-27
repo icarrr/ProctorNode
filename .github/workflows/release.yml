@@ -1,0 +1,42 @@
+name: Release
+
+# Push a tag like v0.1.0 to publish downloads for the website:
+#   git tag v0.1.0 && git push origin v0.1.0
+# The full CI suite must pass first; then the bundles go to Vercel Blob and
+# releases/latest.json is updated, which the site reads.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Build bundles and upload to Vercel Blob
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build binaries and bundles
+        run: make dist bundles VERSION=${GITHUB_REF_NAME}
+      - name: Upload to Vercel Blob
+        env:
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+        run: |
+          cd site && npm install --no-audit --no-fund && cd ..
+          node site/scripts/upload-release.mjs "${GITHUB_REF_NAME}" dist/bundles

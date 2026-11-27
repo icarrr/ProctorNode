@@ -23,7 +23,7 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   cleans old assets.
 - Migrations: embedded `internal/database/migrations/NNNN_*.sql`, tracked with `PRAGMA user_version`.
   To add one, create the next number. There is no down-migration.
-- Build: Makefile only. GoReleaser and CI are deferred until there are releases.
+- Build: Makefile only; no GoReleaser. Releases are made with `make dist bundles` from `release.yml` (see Public website).
 
 ## Security model
 - Console serves **HTTPS by default** with an auto-generated self-signed ECDSA cert (10 years,
@@ -93,6 +93,32 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   - **Extension pages:** they can't load console assets, so `blocked.html` inlines the dark tokens. `lock.html`
   stays black on purpose.
 - The product preview is an HTML/CSS mock with sample data, not a screenshot, so it is sharp and themed.
+
+## Public website and downloads (2026-11-27)
+- **`site/`** is a static page on Vercel (Root Directory `site`, no framework). `build.sh` copies the brand assets from
+  `internal/server/landing/` at build time, so there is a single source and nothing drifts. `site/public/brand/` is git-ignored.
+- **Binaries live in Vercel Blob** (the user's choice). The repo is private, so GitHub Release assets aren't public.
+  - Layout: `releases/<ver>/<bundle>` and `releases/latest.json`. The page fetches the manifest **directly from
+    Blob**: Blob sends `access-control-allow-origin: *`, and CSP `connect-src` names the store host.
+    - A `vercel.json` rewrite proxy was tried and dropped. Its edge cache served brotli even to clients that
+      sent `Accept-Encoding: identity`.
+  - Deployed (2026-11-27) with the CLI: project `demithub/proctornode`, https://proctornode.vercel.app.
+    - Store `proctornode-releases` (`store_til1flQA8TLavGyA`, public, sin1); host
+      `til1flqa8tlavgya.public.blob.vercel-storage.com`.
+    - Deploy: run `vercel build --prod` then `vercel deploy --prebuilt --prod` in `site/`. A plain `vercel deploy`
+      uploads only `site/`, so `build.sh` couldn't reach `../internal`.
+  - The upload script keeps the newest 3 versions. There are no `latest/` copies, which halves storage.
+  - Cost: Hobby is non-commercial and has a small transfer quota. Use Pro for commercial branding. R2 is the
+    fallback, and switching to it only changes the upload script and the rewrite.
+- **One bundle per console platform**, containing the console, all 4 agents, the extension, SHA256SUMS and README.txt.
+  Why: one-line setup serves agents from the console's own folder (`AgentsDir`).
+- **Compression (measured):** a bundle is 47.7 MB raw. It is 20.3 MB as zip or tar.gz, and **10.2 MB as tar.xz -9e**.
+  - Linux/macOS use `.tar.xz`. Windows uses `.zip` (about 19 MB), the only archive format Windows 10 opens natively.
+  - The whole release is about 77 MB.
+  - **No UPX**: antivirus flags packed binaries, which would be fatal for an agent that locks screens and injects input.
+- **Releasing:** push a `v*` tag. `release.yml` runs `ci.yml` (now `workflow_call` too; branch pushes only, not tags),
+  then publishes. It needs the GitHub secret `BLOB_READ_WRITE_TOKEN`.
+- The Makefile sources nvm only if it exists, so `make dist` also works on CI runners.
 
 ## Behaviour defaults (PRD left them open)
 - Heartbeat every 5 s. **Offline** after 15 s with no heartbeat (sweep every 5 s) or when the
@@ -342,6 +368,16 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - **Code signing: required before a wide Windows rollout.** A keyboard hook plus a service spawning
   processes looks like malware to AV and SmartScreen.
 - Lock does not block Ctrl+Alt+Del or a TTY switch. It's a deterrent by design.
+
+## Promo video (2026-11-28)
+- **`video/`** is a Remotion 4 project (cartoon-story-video template): `npm run render` writes `out/story.mp4`
+  (1920×1080) and `out/story-vertical.mp4` (1080×1920). Bubbles are in Bahasa Indonesia; the real site stays English.
+- It shows the real `site/public` page: `scripts/sync.sh` runs `site/build.sh`, copies the page into `public/site/`
+  and rewrites the root-absolute `/brand/` and `/site.css` paths to relative ones (also in `theme-toggle.js`).
+  It **drops `download.js`**, because it fetches the live release manifest from Blob, so renders would depend
+  on the network.
+- The story has no business-voice lines. Beat 4 is Download, then Run it, with the Linux commands from the page.
+  Every bubble claim is quoted from the site; keep it that way when the page changes.
 
 ## Gotchas
 - Fake-agent tests must wait for a *specific* command (`fa.next(match)` / `fa.all(...)`): approved

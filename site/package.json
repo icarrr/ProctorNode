@@ -1,0 +1,13 @@
+{
+  "name": "proctornode-site",
+  "private": true,
+  "type": "module",
+  "description": "Public ProctorNode website (static) and the release upload script.",
+  "scripts": {
+    "build": "sh build.sh",
+    "upload": "node scripts/upload-release.mjs"
+  },
+  "devDependencies": {
+    "@vercel/blob": "2.9.0"
+  }
+}

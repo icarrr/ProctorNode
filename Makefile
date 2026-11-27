@@ -4,13 +4,15 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GOBUILD := CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)"
-NPM     := . "$$HOME/.nvm/nvm.sh" >/dev/null 2>&1; cd web && npm
+# nvm locally; CI runners without nvm use the Node already on PATH.
+NVM     := [ ! -s "$$HOME/.nvm/nvm.sh" ] || . "$$HOME/.nvm/nvm.sh" >/dev/null 2>&1;
+NPM     := $(NVM) cd web && npm
 
 CONSOLE_TARGETS := windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 # macOS agent is deferred (needs CGO + TCC permissions); see docs/MEMORY.md.
 AGENT_TARGETS   := windows/amd64 windows/arm64 linux/amd64 linux/arm64
 
-.PHONY: all web build test test-ext vet run run-agent dist extension clean
+.PHONY: all web build test test-ext vet run run-agent dist bundles extension clean
 
 all: web build
 
@@ -33,7 +35,7 @@ test: test-ext
 
 ## test-ext: ChromeOS extension unit tests (Node, no dependencies)
 test-ext:
-	. "$$HOME/.nvm/nvm.sh" >/dev/null 2>&1; cd extension && npm test
+	$(NVM) cd extension && npm test
 
 ## vet: vet for this OS and every agent target (catches build-tag breakage)
 vet:
@@ -63,6 +65,10 @@ dist: web
 	$(MAKE) extension
 	cd dist && shasum -a 256 * > SHA256SUMS
 	ls -lh dist
+
+## bundles: one download per console platform (console + all agents), for the website
+bundles:
+	scripts/bundle.sh $(VERSION)
 
 ## extension: zip the ChromeOS agent for the Chrome Web Store / self-hosting
 extension:
