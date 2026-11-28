@@ -189,6 +189,45 @@ func (s *Server) handleAllowFromAlert(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, e)
 }
 
+// handleRevokeFromAlert undoes handleAllowFromAlert: it removes the app or
+// website the alert reported from the running allow-list exam and pushes the
+// policy, so a mistaken Allow can be taken back without stopping the exam.
+// Acknowledged alerts stay acknowledged; new attempts raise new alerts.
+func (s *Server) handleRevokeFromAlert(w http.ResponseWriter, r *http.Request) {
+	id, err := pathInt(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid exam id")
+		return
+	}
+	var req struct {
+		AlertID int64 `json:"alert_id"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	user := userFrom(ctx).Username
+	a, err := s.Exams.Alert(ctx, req.AlertID)
+	if err != nil || a.ExamID != id {
+		writeError(w, http.StatusNotFound, "alert not found in this exam")
+		return
+	}
+	e, err := s.Exams.RevokeItem(ctx, id, a.Kind, a.Name)
+	if err != nil {
+		s.examError(w, err)
+		return
+	}
+	pushed := s.pushPolicy(ctx, s.roomDevices(ctx, e.RoomID), e.Policy())
+	what := "website"
+	if a.Kind == "unlisted_app" {
+		what = "app"
+	}
+	s.Audit.Record(ctx, user, audit.ActionExamUpdated, e.Name,
+		fmt.Sprintf("blocked %s %s again (undid Allow); policy sent to %d online devices", what, a.Name, pushed), "")
+	s.browsers.broadcast("exams.changed", nil)
+	writeJSON(w, http.StatusOK, e)
+}
+
 // rulesDiff describes rule changes for the audit log, e.g.
 // "websites +accounts.google.com -x.com".
 func rulesDiff(a, b exam.Settings) string {
@@ -556,7 +595,7 @@ func (s *Server) handleExamReadiness(w http.ResponseWriter, r *http.Request) {
 			FilesDone: done[d.ID], FilesTotal: total}
 		if t := d.Telemetry; t != nil {
 			rd.User, rd.Locked, rd.Violations = t.User, t.Locked, len(t.Violations)
-			rd.Helper = t.Helper || d.AgentType == "chromeos"
+			rd.Helper = t.Helper || browserAgent(d)
 		}
 		rd.ClockOK = d.ClockSkewMs != nil && abs(*d.ClockSkewMs) <= maxClockSkewMs
 		if got, ok := s.policies.get(d.ID); ok {

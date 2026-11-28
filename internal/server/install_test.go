@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/icarrr/proctornode/internal/device"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -69,6 +70,24 @@ func TestInstallScripts(t *testing.T) {
 	if strings.Contains(ps, "'amd64' =") {
 		t.Error("ps1 script offers a windows binary that does not exist")
 	}
+	// PowerShell 2.0 (Windows 7) can't run these.
+	for _, bad := range []string{"Invoke-WebRequest", "Get-FileHash", "*>", "::Tls12"} {
+		if strings.Contains(ps, bad) {
+			t.Errorf("ps1 script uses %q, which Windows PowerShell 2.0 lacks", bad)
+		}
+	}
+
+	// A windows7 build lands in $LegacyHashes, not $Hashes.
+	legacy := []byte("fake win7 agent")
+	os.WriteFile(filepath.Join(dir, "proctornode-agent-windows7-386.exe"), legacy, 0o755)
+	lsum := sha256.Sum256(legacy)
+	_, ps = h.get("/install/windows.ps1")
+	if !strings.Contains(ps, "$LegacyHashes = @{ '386' = '"+hex.EncodeToString(lsum[:])+"'; }") || strings.Contains(ps, "$Hashes = @{ '386'") {
+		t.Errorf("ps1 legacy hashes wrong:\n%s", ps)
+	}
+	if code, _ := h.get("/install/agent/windows7-386"); code != 200 {
+		t.Errorf("windows7 binary download: %d", code)
+	}
 
 	if code, _ := h.get("/install/agent/linux-amd64"); code != 200 {
 		t.Errorf("binary download: %d", code)
@@ -105,12 +124,67 @@ func TestBuildSetupCommands(t *testing.T) {
 	if c.Linux != "curl -fsSk --pinnedpubkey 'sha256//PIN=' https://10.0.0.5:8443/install/linux.sh | sudo sh" {
 		t.Errorf("linux: %s", c.Linux)
 	}
-	if !strings.Contains(c.Windows, "-eq 'ABCD'") || !strings.HasSuffix(c.Windows, "iex (iwr -useb https://10.0.0.5:8443/install/windows.ps1).Content") {
+	// Must also run on Windows PowerShell 2.0 (Windows 7): no Tls12 name, no iwr.
+	if !strings.Contains(c.Windows, "-eq 'ABCD'") ||
+		!strings.HasPrefix(c.Windows, "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]3072;") ||
+		!strings.HasSuffix(c.Windows, "iex (New-Object Net.WebClient).DownloadString('https://10.0.0.5:8443/install/windows.ps1')") ||
+		strings.Contains(c.Windows, "Tls12") || strings.Contains(c.Windows, "iwr") {
 		t.Errorf("windows: %s", c.Windows)
 	}
 	plain := BuildSetupCommands("http://10.0.0.5:8080", "", "")
 	if plain.Linux != "curl -fsS http://10.0.0.5:8080/install/linux.sh | sudo sh" {
 		t.Errorf("plain linux: %s", plain.Linux)
+	}
+	if strings.Contains(plain.Windows, "iwr") {
+		t.Errorf("plain windows: %s", plain.Windows)
+	}
+}
+
+func TestBuildWindows7Command(t *testing.T) {
+	c := BuildWindows7Command("http://10.0.0.5:8080", "https://10.0.0.5:8443/", "AB:CD",
+		map[string]string{"amd64": "aa11", "386": "bb22"})
+	for _, want := range []string{
+		"'amd64'='AA11';'386'='BB22'",
+		`DownloadFile("http://10.0.0.5:8080/install/agent/windows7-$a",$t)`,
+		"install --server 'https://10.0.0.5:8443' --fingerprint 'AB:CD'}",
+		"checksum mismatch",
+	} {
+		if !strings.Contains(c, want) {
+			t.Errorf("windows7 line lacks %q:\n%s", want, c)
+		}
+	}
+	// No .NET TLS at all: that is what fails on Windows 7 without the 2016 update.
+	for _, bad := range []string{"3072", "Tls12", "SecurityProtocol", "iwr", "Invoke-WebRequest", "Get-FileHash"} {
+		if strings.Contains(c, bad) {
+			t.Errorf("windows7 line uses %q", bad)
+		}
+	}
+	if BuildWindows7Command("", "https://x:8443", "", map[string]string{"386": "aa"}) != "" ||
+		BuildWindows7Command("http://x:8080", "https://x:8443", "", nil) != "" {
+		t.Error("windows7 line without a plain listener or builds")
+	}
+	if c := BuildWindows7Command("http://x:8080", "https://x:8443", "", map[string]string{"386": "aa"}); strings.Contains(c, "--fingerprint") || strings.Contains(c, "'amd64'=") {
+		t.Errorf("unpinned/386-only line: %s", c)
+	}
+}
+
+func TestAgentPlatformLegacyWindows(t *testing.T) {
+	for _, c := range []struct{ os, ver, arch, want string }{
+		{"windows", "Microsoft Windows 7 Professional Service Pack 1 6.1.7601.0 Build 7601.0", "amd64", "windows7-amd64"},
+		{"windows", "Microsoft Windows 7 Ultimate Service Pack 1 6.1.7601.0 Build 7601.0", "386", "windows7-386"},
+		{"windows", "Microsoft Windows 8.1 Pro 6.3.9600.0 Build 9600.0", "amd64", "windows7-amd64"},
+		{"windows", "Microsoft Windows 11 Pro 10.0.22631.4317 Build 22631.4317", "amd64", "windows-amd64"},
+		{"windows", "", "amd64", "windows-amd64"},
+		{"windows", "Microsoft Windows 10 Pro 10.0.19045.0 Build 19045.0", "386", ""}, // no 32-bit Windows 10 build
+		{"linux", "ubuntu 6.1.0", "amd64", "linux-amd64"},
+	} {
+		d := device.Device{AgentType: "native", OS: c.os, OSVersion: c.ver, Arch: c.arch}
+		if got := agentPlatform(d); got != c.want {
+			t.Errorf("%s %q %s: got %q, want %q", c.os, c.ver, c.arch, got, c.want)
+		}
+	}
+	if AgentBinaryName("windows7-386") != "proctornode-agent-windows7-386.exe" {
+		t.Error("windows7 build needs .exe")
 	}
 }
 
@@ -141,6 +215,15 @@ func TestChromebookSetupOverPlainHTTP(t *testing.T) {
 		t.Fatalf("setup page: %d %s", resp.StatusCode, page)
 	}
 
+	for _, p := range []string{"/browser", "/chrome"} {
+		if resp, alias := get(p); resp.StatusCode != 200 || string(alias) != string(page) {
+			t.Errorf("%s alias: %d", p, resp.StatusCode)
+		}
+	}
+	if !strings.Contains(string(page), "edge://extensions") {
+		t.Error("setup page lacks the desktop Chrome/Edge steps")
+	}
+
 	if strings.Contains(string(page), "Update the ProctorNode agent") {
 		t.Error("setup page shows update steps without ?update")
 	}
@@ -159,6 +242,21 @@ func TestChromebookSetupOverPlainHTTP(t *testing.T) {
 	for _, p := range []string{"/brand/obsidian-tokens.css", "/brand/fonts.css", "/brand/setup.css", "/brand/theme.js", "/brand/logo.svg"} {
 		if resp, _ := get(p); resp.StatusCode != 200 {
 			t.Errorf("plain %s: %d", p, resp.StatusCode)
+		}
+	}
+
+	// Windows 7 setup: only the windows7 agents are on the plain listener.
+	dir := t.TempDir()
+	for _, n := range []string{"windows7-386.exe", "windows-amd64.exe", "linux-amd64"} {
+		os.WriteFile(filepath.Join(dir, "proctornode-agent-"+n), []byte(n), 0o755)
+	}
+	h.srv.AgentsDir = dir
+	if resp, b := get("/install/agent/windows7-386"); resp.StatusCode != 200 || string(b) != "windows7-386.exe" {
+		t.Errorf("plain windows7 agent: %d %q", resp.StatusCode, b)
+	}
+	for _, p := range []string{"/install/agent/windows-amd64", "/install/agent/linux-amd64", "/install/windows.ps1"} {
+		if resp, _ := get(p); resp.StatusCode == 200 {
+			t.Errorf("plain %s served; only windows7 agents belong on HTTP", p)
 		}
 	}
 
@@ -234,5 +332,17 @@ func TestChromebookURL(t *testing.T) {
 	i.PlainPort = 0
 	if got := i.chromebookURL(); got != "" {
 		t.Errorf("no plain listener: %q", got)
+	}
+}
+
+func TestBrowserAgentTypes(t *testing.T) {
+	for typ, want := range map[string]bool{"browser": true, "chromeos": true, "native": false, "": false} {
+		if got := browserAgent(device.Device{AgentType: typ}); got != want {
+			t.Errorf("browserAgent(%q) = %v", typ, got)
+		}
+	}
+	// A browser agent on Windows must never be offered the native .exe.
+	if p := agentPlatform(device.Device{AgentType: "browser", OS: "windows", Arch: "amd64"}); p != "" {
+		t.Errorf("browser agent got native platform %q", p)
 	}
 }

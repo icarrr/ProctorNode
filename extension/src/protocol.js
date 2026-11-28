@@ -180,3 +180,13 @@ export function cleanName(name) {
   if (!base || base === '.' || base === '..' || base.length > 255) throw new Error('invalid file name')
   return base
 }
+
+/**
+ * Whether this browser needs the offscreen keep-alive: before Chrome 116,
+ * WebSocket traffic doesn't keep an MV3 service worker alive. 109 is the
+ * last Chrome/Edge for Windows 7 / 8.1 and the manifest's minimum.
+ */
+export function needsKeepalive(userAgent) {
+  const m = /(?:Chrome|Chromium)\/(\d+)/.exec(userAgent || '')
+  return !!m && Number(m[1]) < 116
+}

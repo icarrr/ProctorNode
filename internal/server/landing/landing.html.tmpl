@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ProctorNode</title>
-<meta name="description" content="Monitor, lock and proctor every exam-room computer from one console on your own network. Windows, Linux and Chromebook.">
+<meta name="description" content="Monitor, lock and proctor every exam-room computer from one console on your own network. Windows (7 to 11), Linux, Chromebook, and Chrome or Edge on any computer.">
 <meta property="og:title" content="ProctorNode — run every exam-room computer from one screen">
-<meta property="og:description" content="Live monitoring, screen wall, lock screens, file delivery and exam rules for Windows, Linux and Chromebook. Runs on your LAN, no cloud.">
+<meta property="og:description" content="Live monitoring, screen wall, lock screens, file delivery and exam rules for Windows, Linux, Chromebook and Chrome/Edge. Runs on your LAN, no cloud.">
 <link rel="icon" href="/brand/logo.svg" type="image/svg+xml">
 <link rel="preload" href="/brand/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
 <script src="/brand/theme.js"></script>
@@ -37,15 +37,16 @@
     <div class="wrap">
       <span class="eyebrow"><svg aria-hidden="true"><use href="/brand/icons.svg#wifi"/></svg>Runs on your own network · no cloud, no accounts</span>
       <h1>Run every exam-room computer from <span class="grad">one screen</span></h1>
-      <p class="lead">ProctorNode lets a proctor watch, lock and prepare a whole room of Windows, Linux and Chromebook machines, and flags the apps and websites that don't belong in the exam.</p>
+      <p class="lead">ProctorNode lets a proctor watch, lock and prepare a whole room of Windows, Linux and Chromebook machines (or any computer with Chrome or Edge), and flags the apps and websites that don't belong in the exam.</p>
       <div class="cta">
         <a class="btn" href="#setup">Set up a device<svg aria-hidden="true"><use href="/brand/icons.svg#arrow-right"/></svg></a>
         <a class="btn-ghost" href="/login">Operator login</a>
       </div>
       <div class="platforms">
-        <span><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg>Windows</span>
+        <span><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg>Windows 7–11</span>
         <span><svg aria-hidden="true"><use href="/brand/icons.svg#terminal"/></svg>Linux (Xorg)</span>
         <span><svg aria-hidden="true"><use href="/brand/icons.svg#laptop"/></svg>Chromebook</span>
+        <span><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg>Chrome / Edge, any OS</span>
       </div>
     </div>
   </section>
@@ -198,17 +199,31 @@
             <pre id="cmd-windows" class="has-copy">{{.Windows}}</pre>
             <button type="button" class="btn-ghost btn-sm copy" data-copy="cmd-windows" hidden><svg aria-hidden="true"><use href="/brand/icons.svg#copy"/></svg><span class="copy-label">Copy</span></button>
           </div>
-          <p class="note">Use the built-in Windows PowerShell 5.1, not PowerShell 7.</p>
+          <p class="note">Windows 10 and 11, and 7 / 8.1 with the 2016 updates. Use the built-in Windows PowerShell (2.0 to 5.1), not PowerShell 7.</p>
         </article>
+        {{if .Windows7}}
+        <article class="card">
+          <div class="card-top">
+            <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg></span>
+            <h3 class="grow">Windows 7 / 8.1</h3>
+            <span class="badge idle">Windows PowerShell as Administrator</span>
+          </div>
+          <div class="cmd">
+            <pre id="cmd-windows7" class="has-copy">{{.Windows7}}</pre>
+            <button type="button" class="btn-ghost btn-sm copy" data-copy="cmd-windows7" hidden><svg aria-hidden="true"><use href="/brand/icons.svg#copy"/></svg><span class="copy-label">Copy</span></button>
+          </div>
+          <p class="note">Use this when the line above fails with <em>cannot convert value "3072"</em>: older Windows 7 has no TLS 1.2 in PowerShell. It downloads the agent over the LAN and checks it against the checksum in the line. Windows 7 needs the updates KB3125574, KB4474419 and KB4490628; Windows 8.1 needs KB2919355.</p>
+        </article>
+        {{end}}
         {{end}}
         {{if .Chromebook}}
         <article class="card">
           <div class="card-top">
             <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#laptop"/></svg></span>
-            <h3 class="grow">Chromebook</h3>
-            <a class="btn btn-sm" href="{{.Chromebook}}">Open Chromebook setup<svg aria-hidden="true"><use href="/brand/icons.svg#arrow-right"/></svg></a>
+            <h3 class="grow">Chromebook, or Chrome / Edge</h3>
+            <a class="btn btn-sm" href="{{.Chromebook}}">Open browser setup<svg aria-hidden="true"><use href="/brand/icons.svg#arrow-right"/></svg></a>
           </div>
-          <p class="note">On the Chromebook, open <span class="mono">{{.Chromebook}}</span>, download the agent and load it with Developer mode → Load unpacked. No Google Admin needed.</p>
+          <p class="note">In the browser to watch, open <span class="mono">{{.Chromebook}}</span>, download the agent and load it with Developer mode → Load unpacked. No Google Admin needed. Works on Chromebooks and in Chrome or Edge (109 or newer) on Windows, macOS and Linux; there it watches only that browser, so prefer the native agent above where you can install it.</p>
         </article>
         {{end}}
         <p class="approve-note"><svg aria-hidden="true"><use href="/brand/icons.svg#check"/></svg>New devices wait until an operator approves them in the console.</p>

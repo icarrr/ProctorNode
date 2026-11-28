@@ -274,6 +274,29 @@ func (s *Store) UpdateRules(ctx context.Context, id int64, name string, set Sett
 // active allow-list exam. The append is a compare-and-set on the stored
 // settings, retried, so two operators allowing at once both land.
 func (s *Store) AllowItem(ctx context.Context, id int64, kind, name string) (Exam, error) {
+	return s.editItem(ctx, id, kind, name, true)
+}
+
+// RevokeItem undoes AllowItem: it removes the app or website host from an
+// active allow-list exam (case-insensitive), so it is blocked again. Same
+// compare-and-set as AllowItem.
+func (s *Store) RevokeItem(ctx context.Context, id int64, kind, name string) (Exam, error) {
+	return s.editItem(ctx, id, kind, name, false)
+}
+
+func (s *Store) editItem(ctx context.Context, id int64, kind, name string, add bool) (Exam, error) {
+	edit := func(list []string) []string {
+		if add {
+			return append(append([]string{}, list...), name)
+		}
+		out := []string{}
+		for _, v := range list {
+			if !strings.EqualFold(strings.TrimSpace(v), strings.TrimSpace(name)) {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
 	for attempt := 0; attempt < 5; attempt++ {
 		var raw string // stored JSON, the compare-and-set key
 		if err := s.DB.QueryRowContext(ctx, "SELECT settings FROM exams WHERE id = ?", id).Scan(&raw); err != nil {
@@ -295,11 +318,11 @@ func (s *Store) AllowItem(ctx context.Context, id int64, kind, name string) (Exa
 		set := e.Settings
 		switch kind {
 		case "unlisted_app":
-			set.Apps = append(append([]string{}, set.Apps...), name)
+			set.Apps = edit(set.Apps)
 		case "unlisted_url":
-			set.URLs = append(append([]string{}, set.URLs...), name)
+			set.URLs = edit(set.URLs)
 		default:
-			return e, fmt.Errorf("cannot allow a %q alert", kind)
+			return e, fmt.Errorf("cannot allow or revoke a %q alert", kind)
 		}
 		set.Normalize()
 		b, _ := json.Marshal(set)

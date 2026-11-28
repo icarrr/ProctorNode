@@ -308,6 +308,64 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - `csrfGuard` skips the Origin check for `/api/agent/*`. Agents use device tokens, not cookies, and the
   extension's POST carries `Origin: chrome-extension://…`.
 
+## Windows 7 / 8.1 agents (2026-11-28)
+- **Decision:** the user chose to support Windows 7 SP1 / 8.1 clients rather than reject them. Windows 8.0 is not
+  supported (upgrade to 8.1); the console itself still needs Windows 10+.
+- **Why a separate build:** official Go ≥ 1.21 binaries don't start on NT 6.x. The `windows7-amd64` and
+  `windows7-386` agents are built with **XTLS/go-win7** `patched-1.27.4`, pinned by SHA-256 per host in
+  `scripts/go-win7.sh`. `make dist GO_WIN7=…` builds them, and the release workflow requires them. To bump the
+  version: review the fork's diff first, then update VERSION and every SUM together.
+  - Fork baseline: Win7 SP1 + KB3125574 (or updates to April 2016) + KB4474419 + KB4490628; 8.1 + KB2919355.
+- **Platform choice:** `agentPlatform` sends Windows devices whose `os_version` is NT 6.0–6.3 to `windows7-<arch>`
+  (`legacyWindows` in `internal/server/install.go`), with no database field. It applies to setup and **Update
+  agent**, and a PC upgraded to Windows 10 moves to the regular build on its next update. There's no 32-bit
+  Windows 10 build.
+- **Setup line and `install.ps1.tmpl` must stay PowerShell 2.0-safe:** TLS 1.2 as `[Net.SecurityProtocolType]3072`
+  (.NET 3.5 has no `Tls12` name; that was the reported error), `Net.WebClient` instead of `iwr`, a .NET SHA-256
+  instead of `Get-FileHash`, and `2>&1 | Out-Null` instead of `*>`. `install_test.go` guards these. .NET 3.5 still
+  needs the 2016 TLS 1.2 update; otherwise use the manual install.
+- **Windows 7 setup line (2026-11-28):** on real Windows 7, the regular line failed with
+  `cannot convert value "3072" … Ssl3, Tls`, because PowerShell 2.0's .NET 3.5 had no TLS 1.2.
+  `SetupCommands.Windows7` (`BuildWindows7Command`) avoids .NET TLS entirely:
+  - it downloads `windows7-<arch>` from the plain listener and checks it against SHA-256 values embedded in the
+    line (copied over HTTPS, so integrity holds);
+  - it then runs `install --server https://… --fingerprint …`.
+  - `PlainHandler` serves `/install/agent/windows7-*` only.
+  - The line changes whenever the agent builds change.
+- **Not verified yet:** none of this has run on real Windows 7/8.1 (no VM in CI), and the fork toolchain build was
+  not run locally either.
+
+## Browser agent on every OS (2026-11-28)
+- **Decision:** the user chose **standalone**. The extension also runs in desktop Chrome/Edge (Windows, macOS,
+  Linux) as its own device, and a PC runs either it or the native agent, never both. Merging the two into one
+  device (companion mode) was rejected as several days of pairing work.
+- **Extension 0.6.0:**
+  - It sends `agent_type: "browser"` and the real `os` from `chrome.runtime.getPlatformInfo`.
+  - New machine ids are prefixed `ext-` off ChromeOS; stored `cros-` ids are kept, so nothing re-enrolls.
+  - The console's `browserAgent()` (Go, `update.go`) and `isBrowserAgent()` (web, `format.ts`) accept
+    "browser" and the old "chromeos" everywhere the type used to be checked.
+  - `agentPlatform` returns "" for browser agents, so a browser agent on Windows is never sent the native `.exe`.
+- The setup page `/chromebook` is OS-neutral, with an alias at `/browser`.
+- Known desktop limits: only that browser is seen or blocked, and lock is a fullscreen window that Alt+Tab
+  escapes. `enterprise.deviceAttributes` stays in the manifest; desktop Chrome ignores it and the calls are
+  try/catch-wrapped.
+- **Chrome/Edge 109+ (0.6.1):** `minimum_chrome_version` was 116 only because WebSocket traffic keeps an MV3
+  worker alive from 116. Windows 7 / 8.1 stop at 109, so the minimum is now 109.
+  - On versions before 116 (`needsKeepalive` in `protocol.js`), `background.js` creates an offscreen
+    `keepalive.html` (reason `BLOBS`: `WORKERS` and `hasDocument()` didn't exist in 109) that sends a
+    runtime message every 20 s.
+  - Accepted cost: on 109 the worker is still restarted every 5 minutes, and the agent reconnects.
+  - **0.6.2:** with only `runtime.sendMessage` as the ping, Chrome 109 PCs still reconnected every ~30 s (console
+    log, 2026-11-28), and some stayed offline 10–20 s each time. The offscreen page now uses
+    `navigator.serviceWorker.ready → active.postMessage` (a real service-worker event, which resets the idle timer),
+    and `background.js` has a `message` listener. sendMessage stays as a wake-up path.
+  - Chrome's frozen user agent says "Windows NT 10.0" even on Windows 7. The OS label uses
+    `userAgentData.platformVersion` instead (0.1 = 7, 0.3 = 8.1, ≥ 13 = 11).
+  - New extension files must also be added to `extension/embed.go` and the Makefile `extension` zip list
+    (the Makefile list had also been missing the blocked/update pages).
+- **Not verified yet:** loading it unpacked in desktop Chrome/Edge (does Chrome only warn about the ChromeOS-only
+  permission, or refuse?).
+
 ## Proctoring (4)
 - **Editing active exams (2026-11-27):** Ready, Running and Finishing exams can still change their **name and
   rules** (mode, apps, websites) via `PATCH /api/exams/{id}` → `UpdateRules`. The new policy is pushed to the
@@ -325,6 +383,11 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - **Allow from an alert:** `POST /api/exams/{id}/allow {alert_id}` covers `unlisted_app`/`unlisted_url` in
     allow-list exams. It is a server-side append (compare-and-set on the settings JSON, so concurrent clicks
     don't lose items), then pushes the policy and acknowledges the alert.
+- **Undo an Allow (2026-11-28):** `POST /api/exams/{id}/revoke {alert_id}` → `exam.Store.RevokeItem`, the same
+    compare-and-set as Allow but removing the item (case-insensitive). It pushes the policy and audits
+    "blocked … again (undid Allow)", and it doesn't un-acknowledge alerts (new attempts raise new ones). In the UI:
+    an Undo button in the exam page's note and a 60 s "Allowed X · Undo" toast in the alert center (the
+    warning card itself disappears once its alerts are acknowledged). For anything older, use **Edit rules**.
 - Lifecycle: preparing → ready → running → finishing → completed, plus ready → preparing. Status
   changes are compare-and-set, and **one active exam per room** is enforced.
 - Ready pushes the policy (inactive), sends the exam files and optionally locks. Running unlocks
@@ -378,6 +441,11 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   on the network.
 - The story has no business-voice lines. Beat 4 is Download, then Run it, with the Linux commands from the page.
   Every bubble claim is quoted from the site; keep it that way when the page changes.
+- **Blocked-site scenes (2026-11-28):** after Download, `Diblokir` (a student, teal hoodie, hits "Site blocked") and
+  `Alert` (the teacher's Screen Wall zooms to the alert toast, then clicks "Keep blocked"). They use real console
+  screenshots in `video/public/shots/`, shown by `ShotLaptop` (camera keyframes in image pixels). Total 55.5 s.
+  The user chose to show them **unblurred**, although they contain real exam screens, the UT logo, a room name
+  and an IP: think before committing or publishing them. Keep camera boxes inside the shot (dark border at the edge).
 
 ## Gotchas
 - Fake-agent tests must wait for a *specific* command (`fa.next(match)` / `fa.all(...)`): approved

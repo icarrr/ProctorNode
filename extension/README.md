@@ -1,8 +1,33 @@
-# ProctorNode ChromeOS agent
+# ProctorNode browser agent (ChromeOS, and Chrome/Edge on any OS)
 
 ChromeOS can't run a native background agent, so Chromebooks run this
-**force-installed Chrome extension** instead. It speaks the same WebSocket
+**Chrome extension** instead. It speaks the same WebSocket
 protocol as `proctornode-agent` and reports a smaller set of capabilities.
+
+Since 0.6.0 the same extension also runs in desktop **Chrome or Edge on Windows, macOS and Linux**. It
+reports the real OS (from `chrome.runtime.getPlatformInfo`) and `agent_type: "browser"`, and the console
+treats it like a Chromebook.
+- Use it where the native agent can't run: Macs, PCs where you may not install a service, or old Windows.
+- Install **either** the extension **or** the native agent on a PC, not both. Otherwise the PC shows up as
+  two devices.
+
+On desktop OSes it's weaker than on a Chromebook, and weaker than the native agent:
+- It sees **only that browser**. Other browsers and apps aren't listed, alerted on or blocked, so a
+  student can open Firefox.
+- **Lock** is a fullscreen browser window. Alt+Tab / Cmd+Tab reach other apps.
+- **Screen** shows the active tab only, never the desktop.
+- **Site blocking** covers that browser only.
+- Removing the extension is easy unless browser policy force-installs it: Chrome `ExtensionInstallForcelist`
+  via GPO/MDM, or the same for Edge.
+
+**Chrome/Edge 109–115** (109 is the last version for Windows 7 / 8.1) are supported since 0.6.1.
+- Before 116, WebSocket traffic doesn't keep an MV3 service worker alive. On those versions the extension
+  opens a hidden offscreen page (`keepalive.html`) that pings the worker every 20 s.
+- On 109, Chrome still restarts the worker every 5 minutes. The agent reconnects within seconds and
+  re-applies lock and keep-awake, but the device may blink offline and a Screen Wall stream restarts.
+- On 116+ nothing extra runs.
+
+The capability table below is for Chromebooks; desktop browsers behave the same within these limits.
 
 | Capability | ChromeOS | Notes |
 |---|---|---|
@@ -17,7 +42,7 @@ protocol as `proctornode-agent` and reports a smaller set of capabilities.
 
 ## Quick setup (no Google Admin)
 
-On each Chromebook (Chrome 116 or later):
+On each Chromebook or desktop Chrome/Edge (version 109 or later):
 
 1. Open `http://<console-ip>:8080/chromebook`. The console's **Settings → Add devices** shows
    the exact address.

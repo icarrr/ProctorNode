@@ -102,6 +102,8 @@ export interface SetupCommands {
   url: string
   linux: string
   windows: string
+  /** Windows 7 / 8.1 line: plain-HTTP download checked by SHA-256; absent without a windows7 build or plain listener. */
+  windows7?: string
   /** Setup page to open on an unmanaged Chromebook (plain HTTP); absent when unavailable. */
   chromebook?: string
 }

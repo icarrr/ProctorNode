@@ -29,5 +29,6 @@ Files
 -----
   proctornode-console@EXT@            the console (web UI + server)
   proctornode-agent-<os>-<arch>    client agents, served by the console
+                                   (windows7-*: for Windows 7 SP1 and 8.1 clients)
   proctornode-chromeos-agent.zip   the Chromebook extension
   SHA256SUMS                       checksums of the files above

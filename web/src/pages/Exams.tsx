@@ -191,13 +191,14 @@ export function ExamForm(props: {
             <textarea rows={7} value={apps} onInput={(x) => setApps(x.currentTarget.value)} />
           </label>
           <label>
-            Websites, Chromebooks only <span class="muted">(host names, e.g. *.openai.com)</span>
+            Websites, browser agents only <span class="muted">(host names, e.g. *.openai.com)</span>
             <textarea rows={7} value={urls} onInput={(x) => setUrls(x.currentTarget.value)} />
           </label>
         </div>
         <p class="hint">
           Apps: alerts only, applications are never closed automatically. Websites: while the exam is running,
-          Chromebooks also block them (allow-list blocks every unlisted site) and alert on attempts.
+          browser agents (Chromebooks, and Chrome/Edge with the ProctorNode extension) also block them (allow-list
+          blocks every unlisted site) and alert on attempts.
         </p>
       </fieldset>
 

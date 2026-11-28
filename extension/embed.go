@@ -6,5 +6,5 @@ import "embed"
 
 // Files holds the extension as it is loaded into Chrome (no tests, no docs).
 //
-//go:embed manifest.json managed_schema.json lock.html lock.js blocked.html blocked.js update.html update.js src
+//go:embed manifest.json managed_schema.json lock.html lock.js blocked.html blocked.js update.html update.js keepalive.html keepalive.js src
 var Files embed.FS

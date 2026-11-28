@@ -2,7 +2,9 @@ import React from 'react';
 import { Img, interpolate, random, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
 import { LivePage, Script } from '../LivePage';
 import { FONT_SANS } from '../theme';
-import { VIEWPORT } from '../timeline';
+import { track, VIEWPORT } from '../timeline';
+import type { Timeline } from '../timeline';
+import { ArrowCursor } from '../Cursor';
 import { Sfx } from './Sfx';
 import { BRAND } from '../brand';
 
@@ -316,5 +318,46 @@ export const Confetti: React.FC<{ from: number; w?: number; h?: number }> = ({ f
         );
       })}
     </>
+  );
+};
+
+type Cam = { t: number; cx: number; cy: number; w: number };
+type ImgPt = { t: number; x: number; y: number };
+
+/**
+ * Cartoon laptop showing a still screenshot (public/<src>) instead of the live site.
+ * `cam` keyframes give the image point at the screen centre (cx, cy) and the visible image width `w`,
+ * all in image pixels; `cursor` / `clicks` are in image pixels too, so the arrow follows the zoom.
+ */
+export const ShotLaptop: React.FC<{
+  x: number; y: number; scale: number; src: string; imgW: number; cam: Cam[]; cursor?: ImgPt[]; clicks?: ImgPt[];
+}> = ({ x, y, scale, src, imgW, cam, cursor = [], clicks = [] }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const t = frame / fps;
+  const vp = VIEWPORT.desktop;
+  const bez = 22;
+  const sw = vp.w * scale, sh = vp.h * scale;
+  const W = sw + bez * 2, H = sh + bez * 2;
+  const cx = track(cam, t, (k) => k.cx), cy = track(cam, t, (k) => k.cy), w = track(cam, t, (k) => k.w);
+  const k = sw / w;
+  const map = (px: number, py: number): [number, number] => [(px - cx) * k + sw / 2, (py - cy) * k + sh / 2];
+  const tl: Timeline = {
+    duration: 0, cursor, clicks, scroll: [{ t: 0, y: 0 }], popup: { show: 999, hide: 999 },
+    lightbox: { open: 999, close: 999 }, hovers: [], swipes: [],
+  };
+  return (
+    <div style={{ position: 'absolute', left: x, top: y, width: W, height: H + 50 }}>
+      <div style={{ position: 'absolute', left: 0, top: 0, width: W, height: H, borderRadius: 26, background: '#2a2a2a', border: `7px solid ${INK}` }} />
+      <div style={{ position: 'absolute', left: bez, top: bez, width: sw, height: sh, overflow: 'hidden', borderRadius: 6, background: '#f8fafc' }}>
+        <Img src={staticFile(src)} style={{ position: 'absolute', left: sw / 2 - cx * k, top: sh / 2 - cy * k, width: imgW * k, maxWidth: 'none' }} />
+        {cursor.length > 0 && <ArrowCursor tl={tl} t={t} map={map} />}
+      </div>
+      {clicks.map((c, i) => <Sfx key={i} at={c.t - 0.02} name="click" volume={0.9} />)}
+      <svg width={W + 160} height={60} style={{ position: 'absolute', left: -80, top: H - 6, overflow: 'visible' }}>
+        <path d={`M80 0 H${W + 80} L${W + 156} 40 q0 14 -14 14 H18 q-14 0 -14 -14z`} fill="#bdbdbd" stroke={INK} strokeWidth={7} strokeLinejoin="round" />
+        <rect x={(W + 160) / 2 - 80} y={6} width={160} height={12} rx={6} fill="#8d8d8d" />
+      </svg>
+    </div>
   );
 };

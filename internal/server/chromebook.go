@@ -205,7 +205,7 @@ var chromebookPage = template.Must(template.New("chromebook").Parse(`<!doctype h
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ProctorNode – Chromebook setup</title>
+<title>ProctorNode – Browser agent setup</title>
 <link rel="icon" href="/brand/logo.svg" type="image/svg+xml">
 <script src="/brand/theme.js"></script>
 <link rel="stylesheet" href="/brand/obsidian-tokens.css">
@@ -227,26 +227,27 @@ var chromebookPage = template.Must(template.New("chromebook").Parse(`<!doctype h
       need a new approval.</p>
     <ol>
       <li><a class="btn" href="/install/chromebook.zip" download>Download update</a></li>
-      <li>Open the <strong>Files</strong> app, right-click <code>proctornode-chromebook.zip</code> and choose <strong>Extract all</strong>.</li>
+      <li>Extract <code>proctornode-chromebook.zip</code>: on a Chromebook, right-click it in the <strong>Files</strong> app and choose <strong>Extract all</strong>; on Windows, macOS or Linux, open it from Downloads and extract it.</li>
       <li>Open the new <code>{{.Folder}}</code> folder, select everything (<kbd>Ctrl</kbd>+<kbd>A</kbd>) and copy it (<kbd>Ctrl</kbd>+<kbd>C</kbd>).</li>
       <li>Open the <code>{{.Folder}}</code> folder the agent was first installed from, paste (<kbd>Ctrl</kbd>+<kbd>V</kbd>) and choose <strong>Replace</strong>.
         Not sure which folder? <code>chrome://extensions</code> shows it under ProctorNode Agent → <em>Loaded from</em>.</li>
       <li>Done. Within a minute the agent restarts on the new version and this page closes.</li>
     </ol>
-    <p class="note">If the page stays open: open <code>chrome://extensions</code> and click <strong>Update</strong> at the top (Developer mode).</p>
+    <p class="note">If the page stays open: open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>) and click <strong>Update</strong> at the top (Developer mode).</p>
   </div>
   {{else}}
   <div class="card">
-    <h1>Set up this Chromebook</h1>
-    <p class="lead">Installs the ProctorNode agent for the console at <strong>{{.Server}}</strong>.</p>
+    <h1>Set up this computer</h1>
+    <p class="lead">Installs the ProctorNode agent into this browser (Chromebook, or Chrome / Edge on Windows, macOS or Linux) for the console at <strong>{{.Server}}</strong>.</p>
     <ol>
       <li><a class="btn" href="/install/chromebook.zip" download>Download agent</a></li>
-      <li>Open the <strong>Files</strong> app, right-click <code>proctornode-chromebook.zip</code> and choose <strong>Extract all</strong>.</li>
-      <li>Open <code>chrome://extensions</code> in a new tab (copy it into the address bar) and turn on <strong>Developer mode</strong> in the top-right corner.</li>
+      <li>Extract <code>proctornode-chromebook.zip</code>: on a Chromebook, right-click it in the <strong>Files</strong> app and choose <strong>Extract all</strong>; on Windows, macOS or Linux, open it from Downloads and extract it somewhere it can stay (e.g. Documents).</li>
+      <li>Open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>) in a new tab (copy it into the address bar) and turn on <strong>Developer mode</strong>.</li>
       <li>Click <strong>Load unpacked</strong> and choose the extracted <code>{{.Folder}}</code> folder.</li>
-      <li>Done. Ask your teacher to approve this Chromebook in the console.</li>
+      <li>Done. Ask your teacher to approve this computer in the console.</li>
     </ol>
-    <p class="note">Keep the extracted folder: Chrome runs the agent from it. If Developer mode is greyed out, this Chromebook is managed by your school; ask the administrator to install ProctorNode through Google Admin instead.</p>
+    <p class="note">Keep the extracted folder: the browser runs the agent from it. If Developer mode is greyed out, the device is managed by your school; ask the administrator to install ProctorNode through Google Admin or browser policy instead.</p>
+    <p class="note">On Windows, macOS and Linux the agent sees only this browser: other browsers and apps aren't watched or blocked.</p>
   </div>
   {{end}}
 </main>
@@ -281,12 +282,23 @@ func (s *Server) handleChromebookPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) PlainHandler(redirect http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /chromebook", s.handleChromebookPage)
+	mux.HandleFunc("GET /browser", s.handleChromebookPage) // same page; the agent runs in any Chrome/Edge
+	mux.HandleFunc("GET /chrome", s.handleChromebookPage)
 	mux.HandleFunc("GET /install/chromebook.zip", s.handleChromebookZip)
 	mux.HandleFunc("GET /install/chromebook.json", s.handleChromebookJSON)
 	mux.HandleFunc("GET /brand/", s.handleBrand) // public theme assets for the setup page
 	mux.HandleFunc("POST /api/agent/register", s.handleAgentRegister)
 	mux.HandleFunc("GET /api/agent/ws", s.handleAgentWS)
 	mux.HandleFunc("GET /api/agent/transfers/{id}/content", s.handleAgentTransferContent)
+	// Windows 7 setup (BuildWindows7Command): only the windows7 agents, whose
+	// SHA-256 the setup line checks, since this listener has no TLS.
+	mux.HandleFunc("GET /install/agent/{platform}", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.PathValue("platform"), "windows7-") {
+			http.NotFound(w, r)
+			return
+		}
+		s.handleInstallAgent(w, r)
+	})
 	mux.Handle("/", redirect)
 	return s.securityHeaders(s.csrfGuard(mux))
 }

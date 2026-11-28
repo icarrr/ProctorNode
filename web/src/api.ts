@@ -116,6 +116,8 @@ export const api = {
     request<Alert>('POST', `/api/alerts/${id}/ack`, allMatching ? { all_matching: true } : undefined),
   openAlerts: () => request<Alert[]>('GET', '/api/alerts/open'),
   allowFromAlert: (examId: number, alertId: number) => request<Exam>('POST', `/api/exams/${examId}/allow`, { alert_id: alertId }),
+  /** Undo allowFromAlert: block the alert's app or site again. */
+  revokeFromAlert: (examId: number, alertId: number) => request<Exam>('POST', `/api/exams/${examId}/revoke`, { alert_id: alertId }),
 
   users: () => request<User[]>('GET', '/api/users'),
   createUser: (username: string, password: string) => request<User>('POST', '/api/users', { username, password }),

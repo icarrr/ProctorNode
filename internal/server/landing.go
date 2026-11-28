@@ -74,6 +74,9 @@ func (s *Server) handleLanding(w http.ResponseWriter, r *http.Request) {
 		}
 		d.Address = scheme + "://" + r.Host
 		c := BuildSetupCommands(d.Address, s.Info.Fingerprint, s.Info.SPKIPin)
+		if r.TLS != nil {
+			c.Windows7 = s.windows7SetupCommand(d.Address) // needs the HTTPS address for --server
+		}
 		d.Setup = &c
 	}
 	var missing []string

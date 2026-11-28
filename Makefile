@@ -11,6 +11,11 @@ NPM     := $(NVM) cd web && npm
 CONSOLE_TARGETS := windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 # macOS agent is deferred (needs CGO + TCC permissions); see docs/MEMORY.md.
 AGENT_TARGETS   := windows/amd64 windows/arm64 linux/amd64 linux/arm64
+# Windows 7 SP1 / 8.1 agents (proctornode-agent-windows7-<arch>.exe) need the
+# patched XTLS/go-win7 toolchain: `make dist GO_WIN7=$$(scripts/go-win7.sh)`.
+# Without GO_WIN7, dist skips them.
+GO_WIN7         ?=
+LEGACY_ARCHS    := amd64 386
 
 .PHONY: all web build test test-ext vet run run-agent dist bundles extension clean
 
@@ -41,6 +46,7 @@ test-ext:
 vet:
 	go vet ./...
 	for t in $(AGENT_TARGETS); do GOOS=$${t%/*} GOARCH=$${t#*/} CGO_ENABLED=0 go vet ./... || exit 1; done
+	GOOS=windows GOARCH=386 CGO_ENABLED=0 go vet ./...  # the 32-bit windows7 agent
 
 ## run: console with a throwaway data dir in ./.dev
 run: build
@@ -62,6 +68,12 @@ dist: web
 		os=$${t%/*}; arch=$${t#*/}; ext=$$([ $$os = windows ] && echo .exe); \
 		GOOS=$$os GOARCH=$$arch $(GOBUILD) -o dist/proctornode-agent-$$os-$$arch$$ext ./cmd/agent || exit 1; \
 	done
+	@if [ -n "$(GO_WIN7)" ]; then \
+		for arch in $(LEGACY_ARCHS); do \
+			GOTOOLCHAIN=local GOOS=windows GOARCH=$$arch CGO_ENABLED=0 $(GO_WIN7) build -trimpath -ldflags "$(LDFLAGS)" \
+				-o dist/proctornode-agent-windows7-$$arch.exe ./cmd/agent || exit 1; \
+		done; \
+	else echo "GO_WIN7 not set: skipping the Windows 7/8.1 agents"; fi
 	$(MAKE) extension
 	cd dist && shasum -a 256 * > SHA256SUMS
 	ls -lh dist
@@ -73,7 +85,7 @@ bundles:
 ## extension: zip the ChromeOS agent for the Chrome Web Store / self-hosting
 extension:
 	mkdir -p dist
-	cd extension && zip -qr ../dist/proctornode-chromeos-agent.zip manifest.json managed_schema.json lock.html lock.js src
+	cd extension && zip -qr ../dist/proctornode-chromeos-agent.zip manifest.json managed_schema.json lock.html lock.js blocked.html blocked.js update.html update.js keepalive.html keepalive.js src
 
 clean:
 	rm -rf bin dist web/dist/assets web/dist/index.html

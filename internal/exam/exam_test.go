@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/icarrr/proctornode/internal/database"
@@ -162,6 +163,18 @@ func TestAllowItem(t *testing.T) {
 	}
 	if _, err := s.AllowItem(ctx, e.ID, "blocked_url", "x.com"); err == nil {
 		t.Fatal("blocked_url accepted")
+	}
+
+	// Revoke undoes a mistaken Allow, case-insensitively, and keeps the rest.
+	if got, err = s.RevokeItem(ctx, e.ID, "unlisted_url", "WIKIPEDIA.org"); err != nil ||
+		strings.Join(got.Settings.URLs, ",") != "exam.school.edu" {
+		t.Fatalf("revoke url: %+v %v", got.Settings, err)
+	}
+	if got, err = s.RevokeItem(ctx, e.ID, "unlisted_app", "calc.exe"); err != nil || len(got.Settings.Apps) != 0 {
+		t.Fatalf("revoke app: %+v %v", got.Settings, err)
+	}
+	if _, err := s.RevokeItem(ctx, e.ID, "blocked_url", "x.com"); err == nil {
+		t.Fatal("revoke blocked_url accepted")
 	}
 
 	b, _ := s.Create(ctx, "Block", &room, Settings{Mode: protocol.PolicyBlocklist}, "admin")

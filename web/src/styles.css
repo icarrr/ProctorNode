@@ -92,7 +92,7 @@ code, .mono { font-family: var(--font-mono); font-size: .92em; }
 .toolbar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
 .toolbar.card { padding: .75rem 1rem; }
 .search { flex: 1; min-width: 200px; }
-.room-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin-bottom: .5rem; }
+.room-head { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem 1rem; flex-wrap: wrap; margin-bottom: .5rem; }
 .room-head h2 { margin: 0; }
 .pending { border-color: var(--pending); }
 .empty { padding: 2.5rem 1rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
@@ -146,7 +146,7 @@ h1 .badge { font-size: .8rem; }
 /* Key-value */
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1.25rem; margin: .5rem 0 0; }
 .kv dt { color: var(--muted); }
-.kv dd { margin: 0; }
+.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .caps { list-style: none; padding: 0; margin: 0; columns: 2; }
 .caps li { padding: .15rem 0; }
 .cap-yes span { color: var(--ok); font-weight: 700; }
@@ -180,7 +180,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--prima
 .actions.center { justify-content: center; margin-top: .75rem; }
 
 /* Modal */
-.modal { border: 1px solid var(--border); border-radius: 18px; padding: 0; width: min(440px, calc(100vw - 2rem)); background: var(--color-bg); color: var(--text); box-shadow: var(--shadow-float); }
+.modal { border: 1px solid var(--border); border-radius: 18px; padding: 0; width: min(440px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; background: var(--color-bg); color: var(--text); box-shadow: var(--shadow-float); }
 .modal-wide { width: min(720px, calc(100vw - 2rem)); }
 .modal::backdrop { background: rgb(15 23 42 / .5); backdrop-filter: blur(4px); }
 .modal-body { padding: 1.25rem 1.5rem 1.5rem; }
@@ -249,7 +249,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--prima
 .status-failed { color: var(--bad); }
 .status-done { color: var(--ok); }
 .transfer-error { grid-column: 2 / -1; font-size: .8rem; font-weight: 400; }
-.toast { position: fixed; bottom: 1.25rem; left: 50%; transform: translateX(-50%); z-index: 20; background: var(--text); color: var(--color-bg-2); padding: .6rem 1rem; border-radius: 12px; box-shadow: var(--shadow-float); }
+.toast { position: fixed; bottom: 1.25rem; left: 50%; transform: translateX(-50%); z-index: 20; max-width: calc(100vw - 2rem); text-align: center; background: var(--text); color: var(--color-bg-2); padding: .6rem 1rem; border-radius: 12px; box-shadow: var(--shadow-float); }
 
 .badges { display: flex; gap: .3rem; flex-wrap: wrap; }
 .badge-awake { color: var(--color-warn); background: var(--color-warn-soft); }
@@ -309,7 +309,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--prima
 .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .85rem; }
 .fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: .75rem 1rem; margin: 0; display: flex; flex-direction: column; gap: .5rem; }
 .fieldset legend { padding: 0 .35rem; font-weight: 600; }
-.radio { display: flex; align-items: center; gap: .5rem; font-weight: 400; }
+.radio, .form label.radio { display: flex; flex-direction: row; align-items: center; gap: .5rem; font-weight: 400; }
 .radio input { min-height: 0; width: 16px; height: 16px; accent-color: var(--primary); }
 .checklist { display: flex; flex-direction: column; gap: .3rem; max-height: 10rem; overflow-y: auto; }
 textarea { font: inherit; font-family: var(--font-mono); font-size: .85rem; color: var(--text); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 10px; padding: .5rem .7rem; resize: vertical; }
@@ -353,9 +353,42 @@ textarea:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
   .stats { grid-template-columns: repeat(2, 1fr); }
   .device-row { grid-template-columns: 1fr auto; }
   .device-meters, .device-meta { grid-column: 1 / -1; }
-  .topbar-inner { gap: .75rem; padding: 0 .75rem; }
+  /* Two rows: brand + controls, then the nav full width (swipe sideways). */
+  .topbar-inner { flex-wrap: wrap; height: auto; gap: .25rem .75rem; padding: .5rem .75rem .35rem; }
+  .topbar-right { margin-left: auto; }
+  .nav { order: 3; flex: 1 1 100%; margin: 0 -.25rem; }
   .user { display: none; }
+  /* The bell is not at the screen edge here: pin the panel to the viewport under the top bar. */
+  .alert-panel { position: fixed; top: 6.5rem; left: .5rem; right: .5rem; width: auto; max-height: calc(100dvh - 7.5rem); }
   .table { display: block; overflow-x: auto; }
   .wall { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
   .alert-toasts { right: .5rem; left: .5rem; bottom: .5rem; width: auto; }
+}
+
+@media (max-width: 520px) {
+  .wall { grid-template-columns: 1fr !important; }
+}
+
+@media (max-width: 480px) {
+  .main { padding: 1rem .75rem 2.5rem; }
+  .card { padding: .85rem; }
+  h1 { font-size: 1.35rem; flex-wrap: wrap; }
+  .conn { padding: 5px; }
+  .conn .conn-text { display: none; } /* the coloured dot alone */
+  .brand { font-size: 15px; }
+  .kv { grid-template-columns: 1fr; gap: .1rem; }
+  .kv dd { margin-bottom: .4rem; }
+  .modal-body { padding: 1rem; }
+  .transfer-row { grid-template-columns: 1fr 5rem; }
+  .transfer-row > :first-child { grid-column: 1 / -1; }
+  .transfer-error { grid-column: 1 / -1; }
+  .search { min-width: 0; flex-basis: 100%; }
+}
+
+/* Touch screens: 40px targets. */
+@media (pointer: coarse) {
+  .btn, .btn-small, input, select { min-height: 40px; }
+  .theme-btn { width: 40px; height: 40px; }
+  input[type=checkbox], input[type=radio],
+  .device-name input[type=checkbox], .room-select input[type=checkbox], .radio input { width: 20px; height: 20px; }
 }

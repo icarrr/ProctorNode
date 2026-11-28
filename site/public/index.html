@@ -6,7 +6,7 @@
 <title>ProctorNode</title>
 <meta name="description" content="Monitor, lock and proctor every exam-room computer from one console on your own network. Free download for Windows, Linux and macOS.">
 <meta property="og:title" content="ProctorNode: run every exam-room computer from one screen">
-<meta property="og:description" content="Live monitoring, screen wall, lock screens, file delivery and exam rules for Windows, Linux and Chromebook. Runs on your LAN, no cloud.">
+<meta property="og:description" content="Live monitoring, screen wall, lock screens, file delivery and exam rules for Windows, Linux, Chromebook and Chrome/Edge. Runs on your LAN, no cloud.">
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#6366f1">
 <!-- Release manifest written by site/scripts/upload-release.mjs; its host must match connect-src in vercel.json. -->
@@ -49,17 +49,18 @@
     <div class="wrap">
       <span class="eyebrow"><svg aria-hidden="true"><use href="/brand/icons.svg#wifi"/></svg>Runs on your own network · no cloud, no accounts</span>
       <h1>Run every exam-room computer from <span class="grad">one screen</span></h1>
-      <p class="lead">ProctorNode lets a proctor watch, lock and prepare a whole room of Windows, Linux and Chromebook machines, and flags the apps and websites that don't belong in the exam.</p>
+      <p class="lead">ProctorNode lets a proctor watch, lock and prepare a whole room of Windows, Linux and Chromebook machines (or any computer with Chrome or Edge), and flags the apps and websites that don't belong in the exam.</p>
       <div class="cta">
         <a class="btn" href="#download" data-hero-download><svg aria-hidden="true"><use href="#dl"/></svg><span data-hero-label>Download ProctorNode</span></a>
         <a class="btn-ghost" href="#features">See what it does</a>
       </div>
       <p class="hero-meta" data-hero-meta>Free · one folder, no installer · Windows, Linux and macOS</p>
       <div class="platforms">
-        <span><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg>Windows</span>
+        <span><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg>Windows 7–11</span>
         <span><svg aria-hidden="true"><use href="/brand/icons.svg#terminal"/></svg>Linux</span>
-        <span><svg aria-hidden="true"><use href="#apple"/></svg>macOS (console)</span>
+        <span><svg aria-hidden="true"><use href="#apple"/></svg>macOS</span>
         <span><svg aria-hidden="true"><use href="/brand/icons.svg#laptop"/></svg>Chromebook</span>
+        <span><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg>Chrome / Edge, any OS</span>
       </div>
     </div>
   </section>
@@ -184,18 +185,21 @@
       <div class="section-head">
         <span class="kicker">Platforms</span>
         <h2>What each client can do</h2>
-        <p>The console runs on Windows, Linux or macOS. Clients can be Windows, Linux or managed Chromebooks.</p>
+        <p>The console runs on Windows 10/11, Linux or macOS. Clients can be Windows (7 SP1 to 11), Linux, Chromebooks, or Chrome / Edge on any computer (including Macs) through the browser agent.</p>
       </div>
       <div class="table-wrap card">
         <table class="matrix">
           <thead>
-            <tr><th scope="col"></th><th scope="col">Windows</th><th scope="col">Linux (Xorg)</th><th scope="col">Linux (Wayland)</th><th scope="col">ChromeOS</th></tr>
+            <tr><th scope="col"></th><th scope="col">Windows</th><th scope="col">Linux (Xorg)</th><th scope="col">Linux (Wayland)</th><th scope="col">Chromebook · Chrome/Edge</th></tr>
           </thead>
           <tbody>
             <tr><th scope="row">Monitoring, processes, files</th><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes <span class="muted">(open tabs)</span></td></tr>
             <tr><th scope="row">Restart / shut down</th><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="no">No</td></tr>
             <tr><th scope="row">Lock screen</th><td class="yes">Yes</td><td class="yes">Yes</td><td class="no">No</td><td class="part">Basic</td></tr>
-            <tr><th scope="row">Screen view / remote control</th><td class="yes">Yes</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td></tr>
+            <tr><th scope="row">Screen view</th><td class="yes">Yes</td><td class="yes">Yes</td><td class="no">No</td><td class="part">Active tab</td></tr>
+            <tr><th scope="row">Remote control</th><td class="yes">Yes</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td></tr>
+            <tr><th scope="row">Website blocking in exams</th><td class="no">No <span class="muted">(alerts on apps)</span></td><td class="no">No</td><td class="no">No</td><td class="yes">Yes</td></tr>
+            <tr><th scope="row">Keep awake</th><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
           </tbody>
         </table>
       </div>
@@ -225,7 +229,7 @@
       <div class="dl-grid" id="all-downloads">
         <article class="card dl-os">
           <div class="card-top"><span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg></span><h3>Windows</h3></div>
-          <p class="note">Windows 10 and 11 · .zip</p>
+          <p class="note">Windows 10 and 11 · .zip · clients also on 7 SP1 / 8.1</p>
           <div class="dl-links">
             <a class="btn-ghost btn-sm" data-dl="windows-amd64" aria-disabled="true">x64</a>
             <a class="btn-ghost btn-sm" data-dl="windows-arm64" aria-disabled="true">ARM64</a>
@@ -248,7 +252,7 @@
           </div>
         </article>
       </div>
-      <p class="note dl-foot">Chromebooks join as clients through a browser extension, which is included in every download. <a href="#" data-dl-sums hidden>SHA-256 checksums</a></p>
+      <p class="note dl-foot">Chromebooks, and Chrome or Edge on any computer, join as clients through the browser extension, which is included in every download. <a href="#" data-dl-sums hidden>SHA-256 checksums</a></p>
 
       <div class="run">
         <h3 class="run-title">Run it</h3>

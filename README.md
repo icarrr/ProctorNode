@@ -60,6 +60,10 @@ The basic workflow:
 
 What each client platform supports:
 
+Chromebooks run the browser extension (`extension/`), which also runs in Chrome/Edge on Windows, macOS and
+Linux for PCs that can't take the native agent. There it watches and blocks only that browser; see
+[`extension/README.md`](extension/README.md).
+
 | | Windows | Linux (Xorg) | Linux (Wayland) | ChromeOS |
 |---|---|---|---|---|
 | Monitoring, processes, files | ✓ | ✓ | ✓ | ✓ (open tabs instead of processes) |
@@ -69,6 +73,23 @@ What each client platform supports:
 
 Lock is a deterrent, not a security boundary: Ctrl+Alt+Del and switching to a text console
 cannot be blocked.
+
+**Windows versions:** the agent runs on Windows 10 and 11 (x64, ARM64). Windows 7 SP1 and 8.1 (x64 and
+32-bit) get a separate build, `proctornode-agent-windows7-<arch>.exe`, made with the patched
+[XTLS/go-win7](https://github.com/XTLS/go-win7) toolchain, because official Go stopped running there in Go 1.21.
+The console picks that build by the reported OS version, for setup and for **Update agent**.
+
+- Windows 7 SP1 needs KB3125574 (or all updates up to April 2016), KB4474419 and KB4490628.
+- Windows 8.1 needs KB2919355. Windows 8.0 is not supported: upgrade it to 8.1 (free).
+- Setup: use the separate **Windows 7 / 8.1** line in **Settings → Add devices**. PowerShell 2.0 on Windows 7
+  usually can't do TLS 1.2: the regular line then fails with *cannot convert value "3072" … Ssl3, Tls*.
+  - The Windows 7 line downloads the `windows7` agent from the plain-HTTP listener (`:8080`) and checks it
+    against the SHA-256 embedded in the line. The line is copied from the console over HTTPS, so tampering is
+    caught. The installed agent then uses HTTPS, pinned to the console's certificate.
+  - Only the `windows7-*` agents are served over HTTP.
+  - Without the plain listener, copy the agent over and run
+    `proctornode-agent.exe install --server … --fingerprint …`.
+- The windows7 builds have only been compiled, not yet run on real Windows 7/8.1 machines.
 
 ## Project status
 
@@ -187,7 +208,7 @@ add `--data-dir DIR` if the console uses one.
    clients. From a terminal, `proctornode-console setup-commands` prints the same lines (add
    `--server https://<ip>:8443` if the guessed address is wrong).
 3. Paste the line on each client. On Linux run it as a user with `sudo`; on Windows run it in
-   **Windows PowerShell as Administrator** (PowerShell 7 is not supported):
+   **Windows PowerShell as Administrator** (2.0 to 5.1, so Windows 7 works too; PowerShell 7 is not supported):
 
    ```bash
    # Linux
@@ -196,7 +217,7 @@ add `--data-dir DIR` if the console uses one.
 
    ```powershell
    # Windows (shortened here; copy the full line from the console)
-   [Net.ServicePointManager]::ServerCertificateValidationCallback={…-eq '<fingerprint>'};iex (iwr -useb https://192.168.10.10:8443/install/windows.ps1).Content
+   [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]3072;[Net.ServicePointManager]::ServerCertificateValidationCallback={…-eq '<fingerprint>'};iex (New-Object Net.WebClient).DownloadString('https://192.168.10.10:8443/install/windows.ps1')
    ```
 
    The script downloads the agent from the console, checks its SHA-256, and installs and starts the
@@ -257,7 +278,9 @@ Notes:
 4. **Start exam:** the room unlocks and application monitoring starts. Alerts appear live.
    The exam page links to the Screen Wall for that room. Forgot an app or site? **Edit rules**
    changes the name, apps and websites of a running exam, and the room gets them at once. In an
-   allow-list exam, **Allow** on an "unlisted" alert adds that app or site in one click.
+   allow-list exam, **Allow** on an "unlisted" alert adds that app or site in one click; allowed one
+   by mistake? **Undo** (shown for a minute after Allow) blocks it again, and the exam keeps running.
+   Later, remove it with **Edit rules**.
    Rule warnings pop up on **every** console page, not just the exam page: a card per app or site,
    with the devices that tried it, a sound and a count on the top-bar bell. From the card you can
    **Allow**, **Keep blocked**, **View screen** or **Lock** the PC(s). Sound and desktop notifications
@@ -308,6 +331,9 @@ Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect to HTTPS, plus Chromebook se
 - **Release builds:** `make dist` writes the binaries to `dist/`:
   - console for Windows, Linux and macOS (amd64 and arm64);
   - agent for Windows and Linux (amd64 and arm64);
+  - with `GO_WIN7=$(scripts/go-win7.sh)`, also the Windows 7/8.1 agent (`windows7-amd64`, `windows7-386`).
+    The script fetches the pinned, checksum-verified XTLS/go-win7 toolchain into `.cache/`. The release
+    workflow always builds these agents;
   - the extension as `proctornode-chromeos-agent.zip`;
   - `SHA256SUMS`.
 - **Download bundles:** `make dist bundles` packs one download per console platform into

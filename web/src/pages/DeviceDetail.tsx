@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks'
 import { api } from '../api'
 import { live, useLive } from '../live'
-import { formatAgo, formatTime, formatUptime, osLabel } from '../format'
+import { formatAgo, formatTime, formatUptime, isBrowserAgent, osLabel } from '../format'
 import type { Capabilities } from '../types'
 import { Confirm, DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, UpdateBadge } from '../components/ui'
 import { ActionsTab, ProcessesTab } from './DeviceTabs'
@@ -68,14 +68,14 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
       </header>
 
       <nav class="tabs" role="tablist">
-        {TABS.filter((t) => !(t.key === 'screen' && d.agent_type === 'chromeos')).map((t) => (
+        {TABS.filter((t) => !(t.key === 'screen' && isBrowserAgent(d))).map((t) => (
           <a
             role="tab"
             aria-selected={tab === t.key}
             class={tab === t.key ? 'tab active' : 'tab'}
             href={`#/devices/${d.id}${t.key === 'overview' ? '' : '/' + t.key}`}
           >
-            {t.key === 'processes' && d.agent_type === 'chromeos' ? 'Tabs' : t.label}
+            {t.key === 'processes' && isBrowserAgent(d) ? 'Tabs' : t.label}
           </a>
         ))}
       </nav>

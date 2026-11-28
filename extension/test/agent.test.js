@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGENT_VERSION, Agent } from '../src/agent.js'
-import { b64url, buildBlockRules, cleanName, frameHeader, versionNewer } from '../src/protocol.js'
+import { b64url, buildBlockRules, cleanName, frameHeader, needsKeepalive, versionNewer } from '../src/protocol.js'
 
 class FakeWS {
   static last = null
@@ -123,7 +123,8 @@ test('registers, authenticates via subprotocol and says hello', async () => {
 
   const reg = JSON.parse(calls.fetch[0].opts.body)
   assert.equal(calls.fetch[0].url, 'https://console.local:8443/api/agent/register')
-  assert.equal(reg.agent_type, 'chromeos')
+  assert.equal(reg.agent_type, 'browser')
+  assert.equal(reg.os, 'chromeos')
   assert.equal(reg.machine_id, 'cros-abc')
   assert.equal(local.device_id, 'dev_1')
 
@@ -492,4 +493,27 @@ test('agent.update without an updater is unsupported', async () => {
   const { ws } = await connected(deps)
   await ws.receive({ type: 'command', id: 'u1', payload: { action: 'agent.update', params: { version: '9.0.0' } } })
   assert.equal(ws.sent.find((m) => m.id === 'u1').payload.code, 'unsupported')
+})
+
+test('reports the desktop OS Chrome runs on', async () => {
+  for (const os of ['windows', 'darwin', 'linux']) {
+    const { deps, calls } = makeDeps()
+    deps.device = { ...deps.device, os: async () => os, machineId: async () => 'ext-abc' }
+    const { ws } = await connected(deps)
+    const reg = JSON.parse(calls.fetch[0].opts.body)
+    assert.equal(reg.os, os)
+    assert.equal(reg.agent_type, 'browser')
+    const hello = ws.sent.find((m) => m.type === 'hello')
+    assert.equal(hello.payload.os, os)
+    assert.equal(hello.payload.agent_type, 'browser')
+  }
+})
+
+test('offscreen keep-alive only before Chrome 116', () => {
+  const ua = (v) => `Mozilla/5.0 (Windows NT 6.1; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v}.0.0.0 Safari/537.36`
+  assert.equal(needsKeepalive(ua(109)), true) // last Chrome/Edge on Windows 7 / 8.1
+  assert.equal(needsKeepalive(ua(115)), true)
+  assert.equal(needsKeepalive(ua(116)), false)
+  assert.equal(needsKeepalive(ua(131) + ' Edg/131.0.0.0'), false)
+  assert.equal(needsKeepalive(''), false)
 })

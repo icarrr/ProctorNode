@@ -107,7 +107,7 @@ function Shell({ user, onLogout }: { user: User; onLogout: () => void }) {
           </nav>
           <div class="topbar-right">
             <span class={connected ? 'conn conn-ok' : 'conn conn-bad'} title={connected ? 'Live updates connected' : 'Reconnecting…'}>
-              {connected ? 'Live' : 'Reconnecting'}
+              <span class="conn-text">{connected ? 'Live' : 'Reconnecting'}</span>
             </span>
             <span class="user">{user.username}</span>
             <AlertCenter />

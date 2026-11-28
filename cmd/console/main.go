@@ -245,6 +245,7 @@ func cmdSetupCommands(args []string) error {
 	fmt.Println("The device then waits as pending until you approve it in the console.")
 	fmt.Printf("\nLinux (root):\n  %s\n\n", c.Linux)
 	fmt.Printf("Windows (Administrator PowerShell):\n  %s\n", c.Windows)
+	fmt.Println("\nWindows 7 / 8.1: copy the separate line from Settings -> Add devices in the console (it carries the agent checksums).")
 	return nil
 }
 

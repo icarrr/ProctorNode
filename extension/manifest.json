@@ -2,9 +2,9 @@
   "manifest_version": 3,
   "name": "ProctorNode Agent",
   "short_name": "ProctorNode",
-  "version": "0.5.0",
-  "description": "ProctorNode client agent for managed Chromebooks: monitoring, open tabs, screen view, site blocking during exams, keep-awake, lock and file delivery.",
-  "minimum_chrome_version": "116",
+  "version": "0.6.2",
+  "description": "ProctorNode client agent for Chromebooks and desktop Chrome/Edge: monitoring, open tabs, screen view, site blocking during exams, keep-awake, lock and file delivery.",
+  "minimum_chrome_version": "109",
   "background": {
     "service_worker": "src/background.js",
     "type": "module"
@@ -21,7 +21,8 @@
     "system.memory",
     "enterprise.deviceAttributes",
     "declarativeNetRequest",
-    "power"
+    "power",
+    "offscreen"
   ],
   "host_permissions": [
     "<all_urls>"

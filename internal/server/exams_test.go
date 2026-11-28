@@ -194,13 +194,23 @@ func TestEditRunningExamPushesRulesAndAllowFromAlert(t *testing.T) {
 	if alerts[0].ExamName != "Essay" || alerts[0].ExamMode != "allowlist" {
 		t.Fatalf("open alert lacks exam info: %+v", alerts[0])
 	}
-	if code := h.do("POST", "/api/exams/"+itoa(e.ID)+"/allow", map[string]any{"alert_id": alerts[0].ID}, nil); code != 200 {
+	alerts0 := alerts[0].ID
+	if code := h.do("POST", "/api/exams/"+itoa(e.ID)+"/allow", map[string]any{"alert_id": alerts0}, nil); code != 200 {
 		t.Fatalf("allow: %d", code)
 	}
 	cb.next(t, urlsAre("exam.school.edu", "accounts.google.com", "wikipedia.org"))
 	h.do("GET", "/api/alerts/open", nil, &alerts)
 	if len(alerts) != 0 {
 		t.Fatalf("matching alerts still open: %+v", alerts)
+	}
+
+	// Undo the Allow: the site leaves the list and the room is told at once.
+	if code := h.do("POST", "/api/exams/"+itoa(e.ID)+"/revoke", map[string]any{"alert_id": alerts0}, nil); code != 200 {
+		t.Fatalf("revoke: %d", code)
+	}
+	cb.next(t, urlsAre("exam.school.edu", "accounts.google.com"))
+	if code := h.do("POST", "/api/exams/"+itoa(e.ID)+"/revoke", map[string]any{"alert_id": 9999}, nil); code != http.StatusNotFound {
+		t.Fatalf("revoke unknown alert: %d", code)
 	}
 
 	// Acknowledge with all_matching clears a whole group in one call.
@@ -222,7 +232,9 @@ func TestEditRunningExamPushesRulesAndAllowFromAlert(t *testing.T) {
 		t.Fatalf("unknown alert: %d", code)
 	}
 	entries, _ := h.srv.Audit.List(ctx, audit.Filter{Action: audit.ActionExamUpdated})
-	if len(entries) != 2 || !strings.Contains(entries[1].Detail, "websites +accounts.google.com") || !strings.Contains(entries[0].Detail, "allowed website wikipedia.org") {
+	if len(entries) != 3 || !strings.Contains(entries[2].Detail, "websites +accounts.google.com") ||
+		!strings.Contains(entries[1].Detail, "allowed website wikipedia.org") ||
+		!strings.Contains(entries[0].Detail, "blocked website wikipedia.org again") {
 		t.Fatalf("audit: %+v", entries)
 	}
 

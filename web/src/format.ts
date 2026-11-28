@@ -27,3 +27,6 @@ export function osLabel(os: string, version: string): string {
 
 /** Natural sort so PC-2 comes before PC-10. */
 export const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare
+
+/** The browser extension agent: "browser" since 0.6.0 (any OS), "chromeos" before. */
+export const isBrowserAgent = (d: { agent_type: string }) => d.agent_type === 'browser' || d.agent_type === 'chromeos'

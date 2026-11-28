@@ -78,6 +78,7 @@ func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 		if s.ExtensionFS != nil {
 			c.Chromebook = s.Info.chromebookURL()
 		}
+		c.Windows7 = s.windows7SetupCommand(u)
 		info.Setup = &c
 	}
 	writeJSON(w, http.StatusOK, info)

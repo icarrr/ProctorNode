@@ -23,6 +23,7 @@ interface Group {
 
 const groupKey = (a: Alert) => `${a.exam_id}|${a.kind}|${a.name}`
 const MAX_TOASTS = 3
+const UNDO_MS = 60_000 // how long "Allowed X · Undo" stays on screen
 const BASE_TITLE = 'ProctorNode'
 
 const KIND_LABEL: Record<string, string> = {
@@ -98,6 +99,14 @@ export function AlertCenter() {
   const mutedRef = useRef(muted)
   mutedRef.current = muted
   const panel = useRef<HTMLDivElement>(null)
+  // Recent Allows: their warning cards vanish (the alerts get acknowledged),
+  // so the Undo lives in its own short-lived toast.
+  const [allowed, setAllowed] = useState<{ alert: Alert; examName: string }[]>([])
+  const dropAllowed = (id: number) => setAllowed((l) => l.filter((x) => x.alert.id !== id))
+  const onAllowed = (g: Group, a: Alert) => {
+    setAllowed((l) => [{ alert: a, examName: g.examName }, ...l.filter((x) => x.alert.id !== a.id)])
+    setTimeout(() => dropAllowed(a.id), UNDO_MS)
+  }
 
   // Seed on sign-in and after every reconnect: alerts raised while this page
   // was closed or offline must still show.
@@ -203,15 +212,18 @@ export function AlertCenter() {
             {groups.length === 0 ? (
               <p class="muted">No open warnings. They appear here while an exam is running.</p>
             ) : (
-              groups.map((g) => <GroupCard group={g} />)
+              groups.map((g) => <GroupCard group={g} onAllowed={onAllowed} />)
             )}
           </div>
         )}
       </div>
-      {shownToasts.length > 0 && (
+      {(shownToasts.length > 0 || allowed.length > 0) && (
         <div class="alert-toasts" role="status" aria-live="polite">
+          {allowed.map((x) => (
+            <UndoCard key={x.alert.id} alert={x.alert} examName={x.examName} onDone={() => dropAllowed(x.alert.id)} />
+          ))}
           {shownToasts.slice(0, MAX_TOASTS).map((k) => (
-            <GroupCard group={byKey.get(k)!} toast onDismiss={() => dismiss(k)} />
+            <GroupCard group={byKey.get(k)!} toast onDismiss={() => dismiss(k)} onAllowed={onAllowed} />
           ))}
           {shownToasts.length > MAX_TOASTS && (
             <button class="btn btn-small alert-more" onClick={() => setOpen(true)}>
@@ -225,7 +237,17 @@ export function AlertCenter() {
 }
 
 /** One decision card: what was tried, by whom, and the actions. */
-function GroupCard({ group: g, toast, onDismiss }: { group: Group; toast?: boolean; onDismiss?: () => void }) {
+function GroupCard({
+  group: g,
+  toast,
+  onDismiss,
+  onAllowed,
+}: {
+  group: Group
+  toast?: boolean
+  onDismiss?: () => void
+  onAllowed: (g: Group, a: Alert) => void
+}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
@@ -279,7 +301,12 @@ function GroupCard({ group: g, toast, onDismiss }: { group: Group; toast?: boole
               class="btn btn-small btn-primary"
               disabled={busy}
               title={`Add ${g.name} to the allowed ${what}s of ${g.examName} for the whole room`}
-              onClick={() => act(() => api.allowFromAlert(g.examId, first.id), `Allowed ${g.name}.`)}
+              onClick={() =>
+                act(async () => {
+                  await api.allowFromAlert(g.examId, first.id)
+                  onAllowed(g, first)
+                }, `Allowed ${g.name}.`)
+              }
             >
               Allow
             </button>
@@ -321,6 +348,49 @@ function GroupCard({ group: g, toast, onDismiss }: { group: Group; toast?: boole
           </button>
         </div>
       }
+      {error && <p class="error small">{error}</p>}
+    </article>
+  )
+}
+
+/** "Allowed X · Undo": takes a mistaken Allow back without stopping the exam. */
+function UndoCard({ alert: a, examName, onDone }: { alert: Alert; examName: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const what = a.kind.endsWith('_app') ? 'app' : 'website'
+  return (
+    <article class="alert-card alert-toast">
+      <header class="alert-card-head">
+        <div class="alert-card-title">
+          <strong class="break">Allowed {a.name}</strong>
+          <span class="muted small">
+            {what} · <a href={`#/exams/${a.exam_id}`}>{examName}</a>
+          </span>
+        </div>
+        <button class="icon-btn" aria-label="Close" title="Close" onClick={onDone}>
+          ×
+        </button>
+      </header>
+      <div class="alert-actions">
+        <button
+          class="btn btn-small"
+          disabled={busy}
+          title={`Block ${a.name} again for the whole room, without stopping the exam`}
+          onClick={async () => {
+            setBusy(true)
+            setError('')
+            try {
+              await api.revokeFromAlert(a.exam_id, a.id)
+              onDone()
+            } catch (e) {
+              setError((e as Error).message)
+              setBusy(false)
+            }
+          }}
+        >
+          Undo
+        </button>
+      </div>
       {error && <p class="error small">{error}</p>}
     </article>
   )

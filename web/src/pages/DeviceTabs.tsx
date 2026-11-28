@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
 import { api } from '../api'
+import { isBrowserAgent } from '../format'
 import { ACTIONS, ActionDialog, type ActionDef, ineligibleReason } from '../actions'
 import type { Device, ProcessInfo } from '../types'
 import { Empty } from '../components/ui'
@@ -11,7 +12,7 @@ export function ProcessesTab({ device }: { device: Device }) {
   const [procs, setProcs] = useState<ProcessInfo[] | null>(null)
   const [error, setError] = useState('')
   const [filter, setFilter] = useState('')
-  const isChrome = device.agent_type === 'chromeos'
+  const isChrome = isBrowserAgent(device)
   const [sort, setSort] = useState<'cpu' | 'rss' | 'name'>(isChrome ? 'name' : 'cpu')
   const blocked = !device.approved
     ? 'Approve this device to see its processes.'

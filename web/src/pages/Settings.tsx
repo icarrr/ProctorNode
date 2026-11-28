@@ -58,6 +58,7 @@ function SetupInstructions({ info, serverURL }: { info: ServerInfo; serverURL: s
   const setup = info.setup
   const has = (os: string) => info.agent_platforms.some((p) => p.startsWith(os + '-'))
   const missing = ['linux', 'windows'].filter((os) => !has(os))
+  const hasLegacy = has('windows7')
   const manual =
     `proctornode-agent install --server ${serverURL}` + (info.fingerprint ? ` --fingerprint ${info.fingerprint}` : '')
   return (
@@ -70,19 +71,47 @@ function SetupInstructions({ info, serverURL }: { info: ServerInfo; serverURL: s
           <CopyBlock text={setup.windows} />
           <p class="hint">
             The commands use <code>{setup.url}</code> and only trust this console's certificate. If clients reach the
-            console by another address, change it in the command. Windows needs the built-in Windows PowerShell 5.1,
-            not PowerShell 7.
+            console by another address, change it in the command. Windows needs the built-in Windows PowerShell (2.0
+            to 5.1), not PowerShell 7.
+          </p>
+          <h3>Windows 7 / 8.1 (PowerShell as Administrator)</h3>
+          {setup.windows7 ? (
+            <>
+              <CopyBlock text={setup.windows7} />
+              <p class="hint">
+                Use this when the line above fails with <em>cannot convert value "3072"</em> (Windows 7's .NET has no
+                TLS 1.2). It downloads the <code>windows7</code> agent over plain HTTP and checks it against the
+                checksum inside the line, so copy the line again after the agent builds change. The agent itself then
+                talks HTTPS to this console.
+              </p>
+            </>
+          ) : (
+            <p class="hint">
+              {hasLegacy
+                ? "Not available: the console's plain-HTTP listener (redirect_listen) is off."
+                : 'No windows7 agent build next to this console yet.'}{' '}
+              Copy <code>proctornode-agent-windows7-&lt;arch&gt;.exe</code> to the PC and use the manual install below.
+            </p>
+          )}
+          <p class="hint">
+            Windows 7 SP1 needs the updates KB3125574, KB4474419 and KB4490628, and Windows 8.1 needs KB2919355,
+            or the agent won't start. Windows 8.0 isn't supported: upgrade it to 8.1.
           </p>
           {setup.chromebook && (
             <>
-              <h3>Chromebook (open in its browser)</h3>
+              <h3>Chromebook, or Chrome / Edge on any computer (open in that browser)</h3>
               <CopyBlock text={setup.chromebook} />
               <p class="hint">
                 The page has a <strong>Download agent</strong> button and four short steps (extract, Developer mode, Load
-                unpacked). No Google Admin needed. Chromebooks talk plain HTTP to the console, so their traffic is not
+                unpacked). No Google Admin needed. Browser agents talk plain HTTP to the console, so their traffic is not
                 encrypted on the LAN, and a student can remove the extension (the device then shows as offline). For
                 school-managed Chromebooks, force-install it through Google Admin instead (see{' '}
                 <code>extension/README.md</code>).
+              </p>
+              <p class="hint">
+                On Windows, macOS and Linux the extension sees only that browser: other browsers and apps aren't watched,
+                and lock is a fullscreen window that Alt+Tab can leave. Use the native agent above where you can install
+                it; use the extension for Macs and PCs where you can't. Install one or the other on a PC, not both.
               </p>
             </>
           )}

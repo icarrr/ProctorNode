@@ -266,6 +266,8 @@ function ReadinessTable({ exam }: { exam: Exam }) {
 function AlertFeed({ exam, onExamChange }: { exam: Exam; onExamChange: (e: Exam) => void }) {
   const [alerts, setAlerts] = useState<Alert[] | null>(null)
   const [note, setNote] = useState('')
+  // The last Allow, so a mistaken click can be undone (blocked again) at once.
+  const [undo, setUndo] = useState<Alert | null>(null)
   // An unlisted app or site in a running allow-list exam can be allowed in one click.
   const canAllow = (a: Alert) =>
     !a.acknowledged_by && exam.status !== 'completed' && exam.settings.mode === 'allowlist' && (a.kind === 'unlisted_app' || a.kind === 'unlisted_url')
@@ -287,7 +289,29 @@ function AlertFeed({ exam, onExamChange }: { exam: Exam; onExamChange: (e: Exam)
         <h2>Alerts</h2>
         <span class={open ? 'error-inline' : 'muted'}>{open} open</span>
       </header>
-      {note && <p class="hint">{note}</p>}
+      {note && (
+        <p class="hint">
+          {note}{' '}
+          {undo && exam.status !== 'completed' && (
+            <button
+              class="btn btn-small"
+              title={`Remove ${undo.name} from the allowed list again, without stopping the exam`}
+              onClick={async () => {
+                const a = undo
+                try {
+                  onExamChange(await api.revokeFromAlert(exam.id, a.id))
+                  setUndo(null)
+                  setNote(`${a.name} is blocked again.`)
+                } catch (err) {
+                  setNote((err as Error).message)
+                }
+              }}
+            >
+              Undo
+            </button>
+          )}
+        </p>
+      )}
       {alerts.length === 0 ? (
         <p class="muted">{exam.status === 'running' ? 'No policy violations so far.' : 'Alerts appear while the exam is running.'}</p>
       ) : (
@@ -324,8 +348,10 @@ function AlertFeed({ exam, onExamChange }: { exam: Exam; onExamChange: (e: Exam)
                           onClick={async () => {
                             try {
                               onExamChange(await api.allowFromAlert(exam.id, a.id))
+                              setUndo(a)
                               setNote(`Added ${a.name} to the allowed ${a.kind === 'unlisted_app' ? 'apps' : 'websites'}.`)
                             } catch (err) {
+                              setUndo(null)
                               setNote((err as Error).message)
                             }
                           }}

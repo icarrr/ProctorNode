@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks'
 import { api } from './api'
+import { isBrowserAgent } from './format'
 import type { ActionResult, ActionStatus, Capabilities, Device } from './types'
 import { Modal } from './components/ui'
 
@@ -65,7 +66,7 @@ export const ACTIONS: ActionDef[] = [
     destructive: false,
     extra: (d) => (d.update_available ? null : 'no newer agent on the console'),
     confirm: (n) =>
-      `Update the agent on ${n} device${n === 1 ? '' : 's'}? PCs download the new agent from this console, check it and restart it by themselves (about 5–10 s offline; lock and keep-awake are re-applied). Chromebooks open an update page instead: someone clicks Update now on each one (the first time, they also pick the agent folder). Rooms with a running exam are skipped.`,
+      `Update the agent on ${n} device${n === 1 ? '' : 's'}? PCs download the new agent from this console, check it and restart it by themselves (about 5–10 s offline; lock and keep-awake are re-applied). Browser agents (Chromebooks, Chrome/Edge) open an update page instead: someone clicks Update now on each one (the first time, they also pick the agent folder). Rooms with a running exam are skipped.`,
   },
   {
     key: 'restart',
@@ -90,7 +91,7 @@ export function ineligibleReason(d: Device, a: ActionDef): string | null {
   if (!d.online) return a.allowOffline ? null : 'offline'
   if (!d.capabilities[a.capability]) {
     if (a.key === 'update_agent' && d.agent_type === 'native') return 'agent too old to update itself: re-run the setup line once'
-    if (a.key === 'update_agent' && d.agent_type === 'chromeos') return 'extension too old: copy the new version onto it by hand once'
+    if (a.key === 'update_agent' && isBrowserAgent(d)) return 'extension too old: copy the new version onto it by hand once'
     return 'not supported by this device'
   }
   return a.extra ? a.extra(d) : null

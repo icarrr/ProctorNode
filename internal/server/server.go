@@ -129,6 +129,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /install/chromebook.zip", s.handleChromebookZip)
 	mux.HandleFunc("GET /install/chromebook.json", s.handleChromebookJSON)
 	mux.HandleFunc("GET /chromebook", s.handleChromebookPage)
+	mux.HandleFunc("GET /browser", s.handleChromebookPage)
+	mux.HandleFunc("GET /chrome", s.handleChromebookPage)
 	mux.HandleFunc("GET /{$}", s.handleLanding) // landing page, or the UI when signed in
 	mux.HandleFunc("GET /brand/", s.handleBrand)
 	mux.HandleFunc("GET /install/agent/{platform}", s.handleInstallAgent)
@@ -173,6 +175,7 @@ func (s *Server) Handler() http.Handler {
 	op("GET /api/exams/{id}", s.handleGetExam)
 	op("PATCH /api/exams/{id}", s.handleUpdateExam)
 	op("POST /api/exams/{id}/allow", s.handleAllowFromAlert)
+	op("POST /api/exams/{id}/revoke", s.handleRevokeFromAlert)
 	op("DELETE /api/exams/{id}", s.handleDeleteExam)
 	op("POST /api/exams/{id}/transition", s.handleExamTransition)
 	op("GET /api/exams/{id}/readiness", s.handleExamReadiness)

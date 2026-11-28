@@ -4,16 +4,22 @@ import {
 } from './protocol.js'
 
 /** Keep in sync with manifest.json (a test checks). */
-export const AGENT_VERSION = '0.5.0'
+export const AGENT_VERSION = '0.6.2'
 
 /** chrome.tabs.captureVisibleTab allows 2 calls per second. */
 const MIN_CAPTURE_MS = 550
 /** Send a frame at least this often, even unchanged: the console's sign the stream is alive. */
 export const REFRESH_MS = 10000
+/**
+ * Sent as agent_type. Versions before 0.6.0 sent "chromeos"; the console
+ * treats both as the browser agent.
+ */
+export const AGENT_TYPE = 'browser'
 const CAPTURE_ERROR = "Active window can't be captured (an app or a system page is in front)"
 
 /**
- * ChromeOS agent core. All Chrome APIs come in through `deps` so this file
+ * Browser agent core (ChromeOS, and desktop Chrome/Edge on Windows, macOS and
+ * Linux). All Chrome APIs come in through `deps` so this file
  * runs under node:test with fakes:
  *
  *   storage  { managed(), get(keys), set(obj), remove(keys) }
@@ -24,7 +30,7 @@ const CAPTURE_ERROR = "Active window can't be captured (an app or a system page 
  *   screen   { capture({width, quality}) → {bytes, width, height, key} }
  *   lock     { set(locked, message), isLocked() }
  *   downloads{ download({url, headers, filename}, onProgress) → Promise }
- *   device   { machineId(), hostname(), osVersion(), arch() }
+ *   device   { machineId(), hostname(), osVersion(), arch(), os() }  os: chromeos|windows|darwin|linux
  *   updater  { diskVersion(), reload(), openPage(url), closePage() } (optional)
  *   WebSocket, fetch, log, setTimeout, clearTimeout, now() (optional, ms)
  */
@@ -171,6 +177,11 @@ export class Agent {
     }
   }
 
+  /** The OS Chrome runs on; "chromeos" for fakes and builds without device.os. */
+  async os() {
+    return (this.d.device.os && (await this.d.device.os())) || 'chromeos'
+  }
+
   /** Enrollment is open: the device registers as pending and an operator approves it. */
   async register(server) {
     const res = await this.d.fetch(`${server}/api/agent/register`, {
@@ -179,10 +190,10 @@ export class Agent {
       body: JSON.stringify({
         machine_id: await this.d.device.machineId(),
         hostname: await this.d.device.hostname(),
-        os: 'chromeos',
+        os: await this.os(),
         os_version: this.d.device.osVersion(),
         arch: this.d.device.arch(),
-        agent_type: 'chromeos',
+        agent_type: AGENT_TYPE,
       }),
     })
     if (!res.ok) throw new Error(`registration refused: ${res.status}`)
@@ -204,9 +215,9 @@ export class Agent {
       this.send(T.HELLO, {
         protocol_version: PROTOCOL_VERSION,
         agent_version: AGENT_VERSION,
-        agent_type: 'chromeos',
+        agent_type: AGENT_TYPE,
         hostname: await this.d.device.hostname(),
-        os: 'chromeos',
+        os: await this.os(),
         os_version: this.d.device.osVersion(),
         arch: this.d.device.arch(),
         capabilities: CAPABILITIES,
@@ -346,7 +357,7 @@ export class Agent {
         case ACTION.AGENT_UPDATE:
           return this.requestUpdate(cmd.params || {})
         default:
-          return fail(CODE.UNSUPPORTED, `unsupported on ChromeOS: ${cmd.action}`)
+          return fail(CODE.UNSUPPORTED, `unsupported by the browser agent: ${cmd.action}`)
       }
     } catch (e) {
       return fail(CODE.ERROR, e.message)

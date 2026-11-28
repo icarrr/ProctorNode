@@ -6,7 +6,7 @@ import { fade } from '@remotion/transitions/fade';
 import { Desk, Room } from './cartoon/Backgrounds';
 import { Bubble } from './cartoon/Bubble';
 import { Character, SmallPhone } from './cartoon/Character';
-import { CartoonLaptop, CartoonPhone, Confetti, ExamPapers, LabMonitors, TerminalCard } from './cartoon/Props';
+import { CartoonLaptop, CartoonPhone, Confetti, ExamPapers, LabMonitors, ShotLaptop, TerminalCard } from './cartoon/Props';
 import { Sfx } from './cartoon/Sfx';
 import { BrandCard } from './theme';
 import type { Layout, Timeline } from './timeline';
@@ -28,13 +28,15 @@ const COPY = {
   free: 'Gratis, satu folder. Gas!', // scene 4: download
   run: ['tar -xJf proctornode-*-linux-*.tar.xz', 'cd proctornode-*/ && ./proctornode-console'], // scene 4: terminal (from "Run it")
   runNote: '→ buka https://localhost:8443', // scene 4: "Then open https://localhost:8443"
+  blocked: 'Yah, Google-nya diblokir…', // scene 5: student (the client's "Site blocked" page, real screenshot)
+  alert: 'Ada alert, langsung kelihatan!', // scene 6: teacher (Screen Wall alert toast, real screenshot)
   payoff: `1 ruangan, 1 layar. Makasih ${BRAND.short}!`, // scene 5
 };
 
 export const FPS = 30;
 const TR = 15;
 const sec = (s: number) => Math.round(s * FPS);
-const SCENES = [sec(5), sec(11), sec(11), sec(9), sec(6), sec(4.5)];
+const SCENES = [sec(5), sec(11), sec(11), sec(9), sec(4.5), sec(8), sec(6), sec(4.5)];
 export const STORY_FRAMES = SCENES.reduce((a, b) => a + b, 0) - TR * (SCENES.length - 1);
 // frame where each transition (into scene i+1) begins
 const TRANSITION_STARTS = SCENES.slice(0, -1).map((_, i) => SCENES.slice(0, i + 1).reduce((a, b) => a + b, 0) - TR * (i + 1));
@@ -221,7 +223,64 @@ const Download: React.FC = () => {
   );
 };
 
-/** 5 — payoff: every lab screen turns to a check or a lock, confetti. */
+/** The student: a separate person from the teacher (teal hoodie, lighter skin). */
+const STUDENT = { top: '#14b8a6', topDark: '#0f766e', tips: '#fde68a', hair: '#5b3a1e', skin: '#e8b48a', skinDark: '#c99368' };
+
+/** Real screenshots in public/shots/ (pixel sizes drive the camera math). */
+const SHOT_CLIENT = { src: 'shots/client-blocked.png', w: 2332 };
+const SHOT_ADMIN = { src: 'shots/admin-alert.png', w: 2550 };
+
+/** 5 — a student opens Google during the exam: the Chromebook shows "Site blocked". */
+const Diblokir: React.FC = () => {
+  const P = usePortrait();
+  const L = P
+    ? { lap: { x: 28, y: 330, scale: 0.68 }, ch: { x: 540, floor: 1900, scale: 0.95 }, bub: { x: 520, y: headY(1900, 0.95) + 50 } }
+    : { lap: { x: 900, y: 200, scale: 0.58 }, ch: { x: 420, floor: 1060, scale: 0.95 }, bub: { x: 420, y: 400 } };
+  return (
+    <AbsoluteFill>
+      <Bg portrait={P} focusX={960} ty={-291} fill={DESK_WOOD}><Desk /></Bg>
+      <ShotLaptop x={L.lap.x} y={L.lap.y} scale={L.lap.scale} src={SHOT_CLIENT.src} imgW={SHOT_CLIENT.w}
+        cam={[{ t: 0, cx: 1166, cy: 721, w: 2332 }, { t: 0.4, cx: 1166, cy: 721, w: 2332 }, { t: 1.4, cx: 1086, cy: 890, w: 1300 }]} />
+      <Sfx at={0.6} name="ping" volume={0.7} />
+      <Character x={L.ch.x} floor={L.ch.floor} scale={L.ch.scale} look={STUDENT}
+        poses={[{ t: 0, v: 'type' }, { t: 1.2, v: 'think' }]} moods={[{ t: 0, v: 'curious' }, { t: 0.9, v: 'worried' }]}
+        sweat talk={[[1.3, 2.4]]} />
+      <Bubble x={L.bub.x} y={L.bub.y} from={1.3} to={4.2} text={COPY.blocked} />
+    </AbsoluteFill>
+  );
+};
+
+/** 6 — the teacher sees it at once: Screen Wall → chromebook-19 → the alert toast → "Keep blocked". */
+const Alert: React.FC = () => {
+  const P = usePortrait();
+  const L = P
+    ? { lap: { x: 28, y: 330, scale: 0.68 }, ch: { x: 540, floor: 1900, scale: 0.95 }, bub: { x: 520, y: headY(1900, 0.95) + 50 } }
+    : { lap: { x: 900, y: 200, scale: 0.58 }, ch: { x: 420, floor: 1060, scale: 0.95 }, bub: { x: 420, y: 400 } };
+  const keep = { x: 2007, y: 1910 }; // "Keep blocked" in admin-alert.png
+  return (
+    <AbsoluteFill>
+      <Bg portrait={P} focusX={960} ty={-291} fill={DESK_WOOD}><Desk /></Bg>
+      <ShotLaptop x={L.lap.x} y={L.lap.y} scale={L.lap.scale} src={SHOT_ADMIN.src} imgW={SHOT_ADMIN.w}
+        cam={[
+          { t: 0, cx: 1266, cy: 860, w: 2520 }, { t: 1.2, cx: 1266, cy: 860, w: 2520 },
+          { t: 2.2, cx: 1524, cy: 1006, w: 1300 }, { t: 2.8, cx: 1524, cy: 1006, w: 1300 },
+          { t: 3.6, cx: 1955, cy: 1612, w: 1150 }, // toast; stays inside the shot (its dark border starts at x 2538, y 1979)
+        ]}
+        cursor={[
+          { t: 0, x: 1700, y: 1500 }, { t: 3.6, x: 1700, y: 1600 }, { t: 4.8, ...keep }, { t: 5.6, ...keep }, { t: 6.4, x: 2290, y: 1820 },
+        ]}
+        clicks={[{ t: 5.4, ...keep }]} />
+      <Sfx at={3.5} name="ping" volume={0.8} />
+      <Character x={L.ch.x} floor={L.ch.floor} scale={L.ch.scale}
+        poses={[{ t: 0, v: 'type' }, { t: 3.8, v: 'point' }, { t: 6.8, v: 'stand' }]}
+        moods={[{ t: 0, v: 'curious' }, { t: 3.8, v: 'happy' }]}
+        talk={[[3.9, 5.1]]} />
+      <Bubble x={L.bub.x} y={L.bub.y} from={3.9} to={7.4} text={COPY.alert} />
+    </AbsoluteFill>
+  );
+};
+
+/** 7 — payoff: every lab screen turns to a check or a lock, confetti. */
 const Beres: React.FC = () => {
   const P = usePortrait();
   const L = P
@@ -257,9 +316,13 @@ export const Story: React.FC<{ portrait?: boolean }> = ({ portrait = false }) =>
     {slideT()}
     <TransitionSeries.Sequence durationInFrames={SCENES[3]}><Download /></TransitionSeries.Sequence>
     {slideT()}
-    <TransitionSeries.Sequence durationInFrames={SCENES[4]}><Beres /></TransitionSeries.Sequence>
+    <TransitionSeries.Sequence durationInFrames={SCENES[4]}><Diblokir /></TransitionSeries.Sequence>
+    {slideT()}
+    <TransitionSeries.Sequence durationInFrames={SCENES[5]}><Alert /></TransitionSeries.Sequence>
+    {slideT()}
+    <TransitionSeries.Sequence durationInFrames={SCENES[6]}><Beres /></TransitionSeries.Sequence>
     <TransitionSeries.Transition presentation={fade()} timing={linearTiming({ durationInFrames: TR })} />
-    <TransitionSeries.Sequence durationInFrames={SCENES[5]}><BrandCard tagline={BRAND.tagline} cta={BRAND.cta || undefined} /></TransitionSeries.Sequence>
+    <TransitionSeries.Sequence durationInFrames={SCENES[7]}><BrandCard tagline={BRAND.tagline} cta={BRAND.cta || undefined} /></TransitionSeries.Sequence>
   </TransitionSeries>
   </Portrait.Provider>
 );

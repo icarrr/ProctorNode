@@ -209,15 +209,57 @@ export const downloads = {
   },
 }
 
+// chrome.runtime.getPlatformInfo() → the console's OS and arch names.
+const OS_NAMES = { cros: 'chromeos', win: 'windows', mac: 'darwin', linux: 'linux', openbsd: 'linux', fuchsia: 'linux' }
+const ARCH_NAMES = { 'x86-64': 'amd64', 'x86-32': '386', arm: 'arm', arm64: 'arm64' }
+const OS_LABELS = { windows: 'Windows', darwin: 'macOS', linux: 'Linux' }
+let platformInfo = null
+// Chrome freezes the user agent at "Windows NT 10.0", so Windows 7/8.1 show up
+// as 10/11 there; userAgentData.platformVersion tells them apart.
+let windowsName = ''
+try {
+  navigator.userAgentData?.getHighEntropyValues(['platformVersion']).then((v) => {
+    const [major, minor] = String(v.platformVersion || '').split('.').map(Number)
+    if (Number.isNaN(major)) return
+    windowsName = major === 0 ? { 1: '7', 2: '8', 3: '8.1' }[minor] || '' : major >= 13 ? '11' : '10'
+  }, () => {})
+} catch {}
+
+async function platform() {
+  if (!platformInfo) {
+    try {
+      const p = await chrome.runtime.getPlatformInfo()
+      platformInfo = { os: OS_NAMES[p.os] || p.os, arch: ARCH_NAMES[p.arch] || p.arch }
+    } catch {
+      platformInfo = { os: /CrOS/.test(navigator.userAgent) ? 'chromeos' : 'linux', arch: '' }
+    }
+  }
+  return platformInfo
+}
+platform() // warm the cache: arch() is synchronous
+
+/** Windows 10 and 11 both say "Windows NT 10.0" in the user agent. */
+function desktopOS(ua) {
+  const win = ua.match(/Windows NT ([\d.]+)/)
+  if (win) return 'Windows ' + (windowsName || { '6.1': '7', '6.2': '8', '6.3': '8.1', '10.0': '10/11' }[win[1]] || 'NT ' + win[1])
+  const mac = ua.match(/Mac OS X ([\d_]+)/)
+  if (mac) return 'macOS ' + mac[1].replace(/_/g, '.')
+  return /Linux/.test(ua) ? 'Linux' : ''
+}
+
 export const device = {
+  async os() {
+    return (await platform()).os
+  },
   async machineId() {
     try {
       const id = await chrome.enterprise.deviceAttributes.getDirectoryDeviceId()
       if (id) return 'cros-' + id
     } catch {}
     const { machine_id: stored } = await chrome.storage.local.get('machine_id')
-    if (stored) return stored
-    const id = 'cros-' + crypto.randomUUID()
+    if (stored) return stored // keeps the id of Chromebooks enrolled before 0.6.0
+    const prefix = (await platform()).os === 'chromeos' ? 'cros-' : 'ext-'
+    const id = prefix + crypto.randomUUID()
     await chrome.storage.local.set({ machine_id: id })
     return id
   },
@@ -226,17 +268,23 @@ export const device = {
       const h = await chrome.enterprise.deviceAttributes.getDeviceHostname()
       if (h) return h
     } catch {}
-    return 'chromebook-' + (await device.machineId()).slice(5, 13)
+    const os = (await platform()).os
+    const id = (await device.machineId()).replace(/^(cros|ext)-/, '')
+    return (os === 'chromeos' ? 'chromebook' : os) + '-' + id.slice(0, 8)
   },
   osVersion() {
     const ua = navigator.userAgent
     const cros = ua.match(/CrOS \S+ ([\d.]+)/)
     if (cros) return `ChromeOS ${cros[1]}`
+    const edge = ua.match(/Edg\/([\d.]+)/)
     const chromeV = ua.match(/Chrome\/([\d.]+)/)
-    return chromeV ? `Chrome ${chromeV[1]}` : 'ChromeOS'
+    const browser = edge ? `Edge ${edge[1]}` : chromeV ? `Chrome ${chromeV[1]}` : 'Browser'
+    const os = desktopOS(ua)
+    return os ? `${browser} on ${os}` : browser
   },
   arch() {
     const m = navigator.userAgent.match(/CrOS (\S+)/)
-    return m ? m[1] : ''
+    if (m) return m[1]
+    return platformInfo ? platformInfo.arch : ''
   },
 }

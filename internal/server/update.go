@@ -27,12 +27,20 @@ import (
 // Someone copies the new files over the extension's folder, and the extension
 // notices the newer manifest on disk and reloads itself.
 
+// browserAgent reports whether a device runs the browser extension agent:
+// "browser" since 0.6.0 (ChromeOS and desktop Chrome/Edge), "chromeos" before.
+func browserAgent(d device.Device) bool { return d.AgentType == "browser" || d.AgentType == "chromeos" }
+
 // agentPlatform is the build a native device runs, or "" for ChromeOS and unknown platforms.
 func agentPlatform(d device.Device) string {
 	if d.AgentType != "native" {
 		return ""
 	}
-	p := d.OS + "-" + d.Arch
+	flavor := d.OS
+	if flavor == "windows" && legacyWindows(d.OSVersion) {
+		flavor = "windows7" // the regular build doesn't start on Windows 7/8.1
+	}
+	p := flavor + "-" + d.Arch
 	if !slices.Contains(AgentPlatforms, p) {
 		return ""
 	}
@@ -82,7 +90,7 @@ func versionNewer(a, b string) bool {
 // updateAvailable: the console holds a newer or different agent than the
 // device runs. Native agents are compared by binary hash, the extension by version.
 func (s *Server) updateAvailable(d device.Device) bool {
-	if d.AgentType == "chromeos" {
+	if browserAgent(d) {
 		v := s.extensionVersion()
 		return v != "" && d.AgentVersion != "" && versionNewer(v, d.AgentVersion)
 	}
@@ -97,7 +105,7 @@ func (s *Server) updateAvailable(d device.Device) bool {
 // updateAgent sends agent.update to one device.
 func (s *Server) updateAgent(ctx context.Context, d device.Device) ActionResult {
 	out := ActionResult{DeviceID: d.ID, Name: d.Name}
-	chromeos := d.AgentType == "chromeos"
+	chromeos := browserAgent(d)
 	if st := s.checkDevice(d, func(c protocol.Capabilities) bool { return c.SelfUpdate }); st != "" {
 		out.Status = st
 		if st == StatusUnsupported {
@@ -124,7 +132,11 @@ func (s *Server) updateAgent(ctx context.Context, d device.Device) ActionResult 
 		p := agentPlatform(d)
 		sum, err := s.agentHash(p)
 		if p == "" || err != nil {
-			out.Status, out.Error = StatusError, "the console has no agent build for "+d.OS+"-"+d.Arch
+			want := p
+			if want == "" {
+				want = d.OS + "-" + d.Arch
+			}
+			out.Status, out.Error = StatusError, "the console has no agent build for "+want
 			return out
 		}
 		if sum == d.AgentSHA256 {
@@ -157,7 +169,7 @@ func (s *Server) updateAgent(ctx context.Context, d device.Device) ActionResult 
 		case json.Unmarshal(res.Data, &r) == nil && r.UpToDate:
 			out.Error = "already up to date"
 		case chromeos:
-			out.Error = "update page opened on the Chromebook: click Update now there"
+			out.Error = "update page opened in the browser: click Update now there"
 		default:
 			out.Error = "updating; the agent restarts in a few seconds"
 		}
