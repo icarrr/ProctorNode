@@ -77,6 +77,8 @@ type Info struct {
 	AgentPlatforms []string `json:"agent_platforms"`
 	// PlainPort is the plain-HTTP listener serving Chromebook setup (0 = none).
 	PlainPort int `json:"-"`
+	// LocalURL is the loopback plain-HTTP UI address for the desktop app ("" = none).
+	LocalURL string `json:"-"`
 	// Setup holds the one-line install commands for clients; filled per request.
 	Setup *SetupCommands `json:"setup,omitempty"`
 }

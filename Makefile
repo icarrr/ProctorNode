@@ -7,6 +7,9 @@ GOBUILD := CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)"
 # nvm locally; CI runners without nvm use the Node already on PATH.
 NVM     := [ ! -s "$$HOME/.nvm/nvm.sh" ] || . "$$HOME/.nvm/nvm.sh" >/dev/null 2>&1;
 NPM     := $(NVM) cd web && npm
+# desktop app: host OS; DESKTOP_ARCH=amd64 cross-builds on Apple silicon.
+DESKTOP_OS   := $(shell go env GOOS)
+DESKTOP_ARCH := $(shell go env GOARCH)
 
 CONSOLE_TARGETS := windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 # macOS agent is deferred (needs CGO + TCC permissions); see docs/MEMORY.md.
@@ -17,7 +20,7 @@ AGENT_TARGETS   := windows/amd64 windows/arm64 linux/amd64 linux/arm64
 GO_WIN7         ?=
 LEGACY_ARCHS    := amd64 386
 
-.PHONY: all web build test test-ext vet run run-agent dist bundles extension clean
+.PHONY: all web build test test-ext vet run run-desktop run-agent dist bundles extension desktop clean
 
 all: web build
 
@@ -52,6 +55,15 @@ vet:
 run: build
 	./bin/proctornode-console --data-dir .dev/console
 
+## run-desktop: build and open the desktop app (data in ~/.proctornode; stop `make run`
+## first, both listen on :8443)
+run-desktop: desktop
+ifeq ($(DESKTOP_OS),darwin)
+	open -n -W dist/desktop/ProctorNode-darwin-$(DESKTOP_ARCH).app
+else
+	dist/desktop/ProctorNode-$(DESKTOP_OS)-$(DESKTOP_ARCH)$(if $(filter windows,$(DESKTOP_OS)),.exe)
+endif
+
 ## run-agent: local agent against `make run` (approve it in the console)
 run-agent: build
 	./bin/proctornode-agent run --data-dir .dev/agent --server https://localhost:8443
@@ -77,6 +89,29 @@ dist: web
 	$(MAKE) extension
 	cd dist && shasum -a 256 * > SHA256SUMS
 	ls -lh dist
+
+## desktop: the console as a native window app for THIS machine (needs CGO:
+## Xcode CLT on macOS, MinGW gcc on Windows, libgtk-3-dev + libwebkit2gtk-4.1-dev
+## on Linux). The only CGO build; see docs/MEMORY.md. Output in dist/desktop/.
+desktop: web
+	mkdir -p dist/desktop
+ifeq ($(DESKTOP_OS),windows)
+	# windres ships with the MinGW gcc this build needs anyway; Go links any .syso in the package.
+	windres -O coff -F pe-x86-64 -I cmd/desktop/icon -i cmd/desktop/icon/desktop.rc -o cmd/desktop/rsrc_windows_amd64.syso
+	CGO_ENABLED=1 GOARCH=$(DESKTOP_ARCH) go build -tags desktop -trimpath -ldflags "$(LDFLAGS) -H windowsgui" \
+		-o dist/desktop/ProctorNode-windows-$(DESKTOP_ARCH).exe ./cmd/desktop
+	rm -f cmd/desktop/rsrc_windows_amd64.syso
+else ifeq ($(DESKTOP_OS),darwin)
+	rm -rf dist/desktop/ProctorNode-darwin-$(DESKTOP_ARCH).app
+	mkdir -p dist/desktop/ProctorNode-darwin-$(DESKTOP_ARCH).app/Contents/MacOS dist/desktop/ProctorNode-darwin-$(DESKTOP_ARCH).app/Contents/Resources
+	cp cmd/desktop/icon/ProctorNode.icns dist/desktop/ProctorNode-darwin-$(DESKTOP_ARCH).app/Contents/Resources/
+	CGO_ENABLED=1 GOARCH=$(DESKTOP_ARCH) go build -tags desktop -trimpath -ldflags "$(LDFLAGS)" \
+		-o dist/desktop/ProctorNode-darwin-$(DESKTOP_ARCH).app/Contents/MacOS/proctornode-desktop ./cmd/desktop
+	sed "s/@VERSION@/$(VERSION)/" scripts/Info.plist > dist/desktop/ProctorNode-darwin-$(DESKTOP_ARCH).app/Contents/Info.plist
+else
+	CGO_ENABLED=1 GOARCH=$(DESKTOP_ARCH) go build -tags desktop -trimpath -ldflags "$(LDFLAGS)" \
+		-o dist/desktop/ProctorNode-$(DESKTOP_OS)-$(DESKTOP_ARCH) ./cmd/desktop
+endif
 
 ## bundles: one download per console platform (console + all agents), for the website
 bundles:

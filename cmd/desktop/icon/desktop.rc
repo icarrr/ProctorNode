@@ -1,0 +1,2 @@
+// 32512 = IDI_APPLICATION: webview loads it as the window icon; Explorer shows it for the .exe.
+32512 ICON "ProctorNode.ico"

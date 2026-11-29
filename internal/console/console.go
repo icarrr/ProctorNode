@@ -125,6 +125,10 @@ type ServeOptions struct {
 	ExtensionFS fs.FS
 	Log         *slog.Logger
 	Banner      func(info server.Info) // printed once listeners are up
+	// LocalUI adds a plain-HTTP listener on 127.0.0.1 for the desktop app's
+	// webview, which cannot accept the self-signed certificate. Loopback
+	// traffic never leaves the machine; the URL is in Info.LocalURL.
+	LocalUI bool
 }
 
 // Serve runs the console until ctx ends.
@@ -198,6 +202,17 @@ func (a *App) Serve(ctx context.Context, opt ServeOptions) error {
 	go a.backupLoop(ctx, log)
 	go func() { errc <- httpSrv.Serve(ln) }()
 
+	var local *http.Server
+	if opt.LocalUI {
+		lln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return fmt.Errorf("listen for the desktop window: %w", err)
+		}
+		info.LocalURL = "http://" + lln.Addr().String()
+		local = &http.Server{Handler: httpSrv.Handler, ReadHeaderTimeout: 10 * time.Second}
+		go func() { errc <- local.Serve(lln) }()
+	}
+
 	var redirect *http.Server
 	if tlsCfg != nil && cfg.RedirectListen != "" {
 		redirect = &http.Server{Addr: cfg.RedirectListen, Handler: srv.PlainHandler(redirectHandler(port)), ReadHeaderTimeout: 10 * time.Second}
@@ -230,6 +245,10 @@ func (a *App) Serve(ctx context.Context, opt ServeOptions) error {
 	defer c()
 	if redirect != nil {
 		redirect.Shutdown(shutdownCtx)
+	}
+	if local != nil {
+		local.Shutdown(shutdownCtx)
+		local.Close()
 	}
 	// WebSockets are hijacked and not tracked by Shutdown; Close ends them.
 	httpSrv.Shutdown(shutdownCtx)

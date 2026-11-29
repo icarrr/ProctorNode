@@ -33,8 +33,13 @@ for t in $CONSOLE_TARGETS; do
 	mkdir -p "$dir"
 	cp "$DIST/proctornode-console-$os-$arch$ext" "$dir/proctornode-console$ext"
 	cp "${agents[@]}" "$DIST/proctornode-chromeos-agent.zip" "$dir/"
+	# Desktop app (built per OS in CI with CGO), when one exists for this platform.
+	for d in "$DIST/desktop/ProctorNode-$os-$arch.app" "$DIST/desktop/ProctorNode-$os-$arch$ext"; do
+		if [ -e "$d" ]; then cp -R "$d" "$dir/ProctorNode${d##*-$arch}"; fi
+	done
 	sed -e "s/@VERSION@/$VERSION/g" -e "s/@EXT@/$ext/g" scripts/bundle-readme.txt > "$dir/README.txt"
-	(cd "$dir" && sha256 -- * > SHA256SUMS)
+	# Top-level files only: ProctorNode.app is a folder (names have no spaces).
+	(cd "$dir" && sha256 -- $(find . -maxdepth 1 -type f | sed 's|^\./||' | sort) > SHA256SUMS)
 	if [ "$os" = windows ]; then
 		(cd "$stage" && zip -q -9 -r "$OLDPWD/$OUT/$name.zip" "$name")
 	else

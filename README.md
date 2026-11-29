@@ -164,6 +164,27 @@ certificate it sees. For plain HTTP during development, start the console with
 `--insecure-dev` (it serves on `http://localhost:8080`) and give the agent
 `--server http://localhost:8080`.
 
+### Desktop app (no terminal)
+
+`proctornode-desktop` is the same console with the operator UI in a native window: double-click
+it and sign in. Closing the window stops the console. It keeps its data in `~/.proctornode` on every OS
+(`--data-dir` to override), separate from the CLI console's default folder, and still serves
+agents on `:8443`. The window talks to the console
+over plain HTTP on `127.0.0.1` only, so there is no certificate warning.
+
+```bash
+make desktop       # dist/desktop/ProctorNode-<os>-<arch>(.app|.exe) for this machine
+make run-desktop   # build and open it (data in ~/.proctornode; stop `make run` first, same port)
+```
+
+It is the only CGO build: it needs Xcode Command Line Tools on macOS, MinGW gcc on Windows, and
+`libgtk-3-dev libwebkit2gtk-4.1-dev` on Linux. To run it, Windows needs the WebView2 runtime
+(already part of Windows 10/11) and Linux needs `libwebkit2gtk-4.1`. The app is unsigned, so on
+macOS open it the first time with right-click → Open. The app icon comes from the brand logo
+(`internal/server/landing/logo.svg`); after changing the logo, run `scripts/desktop-icons.sh` and
+commit `cmd/desktop/icon/`. Releases build it on each OS in CI and put it
+in the matching download bundle.
+
 To try the one-line setup from **Settings → Add devices** locally, run `make dist` first and start
 the console with `--agents-dir dist`, so it has agent binaries to serve.
 
@@ -395,6 +416,8 @@ make build      # bin/proctornode-console and bin/proctornode-agent for this mac
 make test       # Go tests and the ChromeOS extension tests
 make vet        # go vet for this OS and every agent target
 make run        # console with data in .dev/console
+make desktop    # native-window console app for this machine (CGO; see "Desktop app")
+make run-desktop  # desktop app, data in ~/.proctornode
 make dist       # release binaries, extension zip and SHA256SUMS in dist/
 make clean      # remove bin/, dist/ and the built UI
 ```

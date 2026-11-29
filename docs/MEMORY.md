@@ -25,6 +25,29 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   To add one, create the next number. There is no down-migration.
 - Build: Makefile only; no GoReleaser. Releases are made with `make dist bundles` from `release.yml` (see Public website).
 
+## Desktop app (2026-11-29)
+- `cmd/desktop` → `proctornode-desktop`: the console in-process, with the operator UI in a native
+  webview window (`webview/webview_go`). The user wanted to open an app, not run a CLI, and chose a
+  native window over "double-click opens the browser".
+- **This is the only CGO build**, and it sits behind the `desktop` build tag. Without the tag, a stub
+  `main` builds, so `go build/vet/test ./...` stay CGO-free. It is built natively per OS (`make desktop`,
+  plus the `desktop` job in `release.yml`), for darwin arm64/amd64, windows/amd64 and linux/amd64.
+  `cmd/console` stays the CGO-free server binary. Wails was rejected: it is a whole framework that
+  wants to own the frontend build.
+- **The window loads a loopback plain-HTTP listener** (`ServeOptions.LocalUI` → `127.0.0.1:0`,
+  `Info.LocalURL`), using the same handler. Why: a webview cannot accept the self-signed cert, the
+  cookie's `Secure` flag follows `r.TLS`, and loopback never leaves the machine. The `:8443` TLS
+  listener is unchanged, so agents and remote browsers keep working.
+- **Data folder: `~/.proctornode` on every OS** (the user's choice), separate from the CLI console's
+  `os.UserConfigDir()/ProctorNode`. `--data-dir` overrides it. The dev machine's copy was seeded once from
+  `.dev/console` (2026-11-29); after that the two drift apart.
+- The first-run admin password is shown in the window, because there is no stdout. In a macOS `.app`,
+  `AgentsDir` defaults to the folder holding the `.app`. The app is unsigned (see code signing below).
+- **Icon:** `scripts/desktop-icons.sh` generates `cmd/desktop/icon/ProctorNode.{icns,ico}` from the brand
+  logo; the outputs are committed, so CI needs no image tools. On Windows, `windres` (part of MinGW) compiles
+  `desktop.rc` into a `.syso` at **ID 32512 = IDI_APPLICATION**, because webview loads that ID as the window
+  icon. go-winres/rsrc were not used, to avoid adding a tool. Linux: no icon yet (it would need a `.desktop` file).
+
 ## Security model
 - Console serves **HTTPS by default** with an auto-generated self-signed ECDSA cert (10 years,
   `certificates/` in the data dir). Agents **pin its SHA-256 fingerprint** (`--fingerprint`, or

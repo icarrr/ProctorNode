@@ -6,6 +6,15 @@ your own network. Nothing leaves your LAN.
 
 Start the console (on the proctor's PC)
 ---------------------------------------
+Easiest: double-click ProctorNode (ProctorNode.app on macOS, ProctorNode.exe on
+Windows). The console opens in its own window: no terminal and no certificate
+warning. On first start it shows the one-time "admin" password. Closing the
+window stops the console. Its data lives in .proctornode in your home folder.
+(Windows needs WebView2, already part of Windows
+10/11; Linux needs libwebkit2gtk-4.1. macOS: the first time, right-click the
+app -> Open, because it is unsigned.)
+
+Or run it from a terminal:
   Windows:      double-click proctornode-console@EXT@, or run it from a terminal
   Linux/macOS:  ./proctornode-console
 
@@ -27,6 +36,7 @@ New devices appear as pending; approve them in the console.
 
 Files
 -----
+  ProctorNode(.app|.exe)           the console as a desktop app (if built for this OS)
   proctornode-console@EXT@            the console (web UI + server)
   proctornode-agent-<os>-<arch>    client agents, served by the console
                                    (windows7-*: for Windows 7 SP1 and 8.1 clients)

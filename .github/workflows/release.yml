@@ -20,9 +20,44 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
+  desktop:
+    # The desktop app (webview) needs CGO, so each OS builds natively.
+    name: Desktop app (${{ matrix.os }})
+    needs: ci
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, archs: 'arm64 amd64' }
+          - { os: windows-latest, archs: amd64 }
+          - { os: ubuntu-latest, archs: amd64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - if: runner.os == 'Windows'
+        run: choco install make -y --no-progress
+      - name: Build
+        run: for a in ${{ matrix.archs }}; do make desktop VERSION=${GITHUB_REF_NAME} DESKTOP_ARCH=$a; done
+      # tar keeps the exec bits and the .app layout, which artifacts drop.
+      - run: tar -cf desktop-${{ runner.os }}.tar -C dist desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: desktop-${{ runner.os }}.tar
+
   publish:
     name: Build bundles and upload to Vercel Blob
-    needs: ci
+    needs: [ci, desktop]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,10 +71,16 @@ jobs:
         # Pinned, checksum-verified XTLS/go-win7; a failure here fails the release
         # instead of silently shipping without the windows7 agents.
         run: echo "GO_WIN7=$(scripts/go-win7.sh)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          path: desktop-artifacts
+          pattern: desktop-*
       - name: Build binaries and bundles
         run: |
           test -x "$GO_WIN7"
-          make dist bundles VERSION=${GITHUB_REF_NAME} GO_WIN7="$GO_WIN7"
+          make dist VERSION=${GITHUB_REF_NAME} GO_WIN7="$GO_WIN7"
+          for t in desktop-artifacts/*/*.tar; do tar -xf "$t" -C dist; done
+          make bundles VERSION=${GITHUB_REF_NAME}
       - name: Upload to Vercel Blob
         env:
           BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
