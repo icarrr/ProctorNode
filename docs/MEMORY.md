@@ -133,6 +133,8 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
     - The project is also connected to GitHub, so every push to `main` builds. That needs the project setting
       Root Directory = `site` (with "include files outside the root directory" on). Without it the build runs at
       the repo root and fails with `sh: build.sh: No such file or directory` (2026-12-05).
+  - Vercel Web Analytics is on (2026-12-05): a script tag for `/_vercel/insights/script.js` in `index.html`. Page views
+    are sent to the same origin, so CSP `connect-src` includes `'self'`.
   - The upload script keeps the newest 3 versions. There are no `latest/` copies, which halves storage.
   - Cost: Hobby is non-commercial and has a small transfer quota. Use Pro for commercial branding. R2 is the
     fallback, and switching to it only changes the upload script and the rewrite.
