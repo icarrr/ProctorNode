@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -244,5 +246,58 @@ func TestEditRunningExamPushesRulesAndAllowFromAlert(t *testing.T) {
 	}
 	if code := h.do("PATCH", "/api/exams/"+itoa(e.ID), map[string]any{"name": "x"}, nil); code != http.StatusConflict {
 		t.Fatalf("edit completed: %d", code)
+	}
+}
+
+func TestExamReportCSV(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	var e exam.Exam
+	h.login()
+	if code := h.do("POST", "/api/exams", map[string]any{"name": "Math Final"}, &e); code != http.StatusCreated {
+		t.Fatalf("create: %d", code)
+	}
+	if _, err := h.srv.Exams.AddAlert(ctx, e.ID, "dev-1", "PC-023",
+		protocol.Violation{Kind: "unlisted_app", Name: "discord.exe", Detail: "=cmd|calc"}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := h.c.Get(h.ts.URL + "/api/exams/" + itoa(e.ID) + "/report.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/csv") ||
+		!strings.Contains(resp.Header.Get("Content-Disposition"), `exam-`+itoa(e.ID)+`-math-final.csv`) {
+		t.Fatalf("response: %d %v", resp.StatusCode, resp.Header)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	recs, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(b), "\uFEFF"))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 3 || recs[0][0] != "time" {
+		t.Fatalf("rows: %q", recs)
+	}
+	// Oldest first: the creation audit entry, then the alert with its formula defused.
+	if recs[1][1] != "audit" || recs[1][3] != audit.ActionExamCreated || recs[1][5] != "admin" {
+		t.Errorf("audit row: %q", recs[1])
+	}
+	if recs[2][1] != "alert" || recs[2][2] != "PC-023" || recs[2][3] != "unlisted_app: discord.exe" || recs[2][4] != "'=cmd|calc" {
+		t.Errorf("alert row: %q", recs[2])
+	}
+
+	// Signed out: refused.
+	h.do("POST", "/api/logout", nil, nil)
+	if code := h.do("GET", "/api/exams/"+itoa(e.ID)+"/report.csv", nil, nil); code != http.StatusUnauthorized {
+		t.Errorf("signed out: %d", code)
+	}
+}
+
+func TestCSVSafe(t *testing.T) {
+	for in, want := range map[string]string{"=1+1": "'=1+1", "+x": "'+x", "-x": "'-x", "@x": "'@x", "chrome": "chrome", "": ""} {
+		if got := csvSafe(in); got != want {
+			t.Errorf("csvSafe(%q) = %q", in, got)
+		}
 	}
 }

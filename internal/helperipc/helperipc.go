@@ -37,6 +37,7 @@ const (
 	TRemoteEnd   = "remote.end"
 	TInput       = "input"      // protocol.InputEvent
 	TKeepAwake   = "keep_awake" // protocol.KeepAwakeParams
+	TNotify      = "notify"     // protocol.NotifyParams
 )
 
 // Message types, helper → service.

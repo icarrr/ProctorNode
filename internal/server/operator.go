@@ -144,6 +144,9 @@ func (s *Server) updateDevice(w http.ResponseWriter, r *http.Request, approve bo
 	}
 	s.Audit.Record(r.Context(), user, action, d.Name, detail, "")
 	s.agents.sendWelcome(r.Context(), d) // agent shows its new name / approval state
+	if d.LockDesired {
+		s.pushLockState(d, d.Capabilities) // lock screen shows the new name
+	}
 	s.pushDevice(d.ID)
 	writeJSON(w, http.StatusOK, s.annotated(d))
 }

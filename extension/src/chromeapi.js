@@ -143,6 +143,17 @@ export const lock = {
   },
 }
 
+/**
+ * A console message: a small popup window that closes itself after 15 s
+ * (notify.js). A window rather than chrome.notifications, so no new
+ * permission is needed and it shows on every OS the browser agent runs on.
+ */
+export const notify = {
+  async show(text) {
+    await chrome.windows.create({ url: 'notify.html?t=' + encodeURIComponent(text), type: 'popup', width: 520, height: 180, focused: true })
+  },
+}
+
 async function lockWindowId() {
   const { lock_window: id } = await chrome.storage.session.get('lock_window')
   if (id === undefined) return undefined

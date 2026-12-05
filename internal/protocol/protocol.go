@@ -34,6 +34,7 @@ const (
 	ActionFileFetch = "file.fetch"
 	ActionLockSet   = "lock.set"
 	ActionKeepAwake = "power.keep_awake" // KeepAwakeParams
+	ActionNotify    = "notify.show"      // NotifyParams; replies LockResult
 
 	ActionScreenStart    = "screen.start" // ScreenParams
 	ActionScreenStop     = "screen.stop"
@@ -134,6 +135,11 @@ type InputEvent struct {
 // no screen dimming or idle lock).
 type KeepAwakeParams struct {
 	On bool `json:"on"`
+}
+
+// NotifyParams is a short message shown on top of the student's screen for a few seconds.
+type NotifyParams struct {
+	Text string `json:"text"`
 }
 
 type LockParams struct {
@@ -301,6 +307,7 @@ type Capabilities struct {
 	Clipboard    bool `json:"clipboard"`
 	KeepAwake    bool `json:"keep_awake"`            // can hold off sleep and screen dimming
 	SelfUpdate   bool `json:"self_update,omitempty"` // can replace its own binary (agent.update)
+	Notify       bool `json:"notify,omitempty"`      // can show a message banner (notify.show)
 }
 
 // Hello is sent by the agent right after the WebSocket opens.

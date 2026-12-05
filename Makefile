@@ -120,7 +120,7 @@ bundles:
 ## extension: zip the ChromeOS agent for the Chrome Web Store / self-hosting
 extension:
 	mkdir -p dist
-	cd extension && zip -qr ../dist/proctornode-chromeos-agent.zip manifest.json managed_schema.json lock.html lock.js blocked.html blocked.js update.html update.js keepalive.html keepalive.js src
+	cd extension && zip -qr ../dist/proctornode-chromeos-agent.zip manifest.json managed_schema.json lock.html lock.js blocked.html blocked.js update.html update.js notify.html notify.js keepalive.html keepalive.js src
 
 clean:
 	rm -rf bin dist web/dist/assets web/dist/index.html

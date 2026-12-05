@@ -127,6 +127,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/agent/register", s.handleAgentRegister)
 	mux.HandleFunc("GET /api/agent/ws", s.handleAgentWS)
 	mux.HandleFunc("GET /api/agent/transfers/{id}/content", s.handleAgentTransferContent)
+	mux.HandleFunc("GET /api/agent/identity", s.handleAgentIdentity)
 	mux.HandleFunc("GET /install/{file}", s.handleInstallScript) // linux.sh, windows.ps1
 	mux.HandleFunc("GET /install/chromebook.zip", s.handleChromebookZip)
 	mux.HandleFunc("GET /install/chromebook.json", s.handleChromebookJSON)
@@ -182,6 +183,7 @@ func (s *Server) Handler() http.Handler {
 	op("POST /api/exams/{id}/transition", s.handleExamTransition)
 	op("GET /api/exams/{id}/readiness", s.handleExamReadiness)
 	op("GET /api/exams/{id}/alerts", s.handleExamAlerts)
+	op("GET /api/exams/{id}/report.csv", s.handleExamReport)
 	op("GET /api/alerts/open", s.handleOpenAlerts)
 	op("POST /api/alerts/{id}/ack", s.handleAckAlert)
 

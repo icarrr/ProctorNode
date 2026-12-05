@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ProctorNode Agent",
   "short_name": "ProctorNode",
-  "version": "0.6.2",
+  "version": "0.7.1",
   "description": "ProctorNode client agent for Chromebooks and desktop Chrome/Edge: monitoring, open tabs, screen view, site blocking during exams, keep-awake, lock and file delivery.",
   "minimum_chrome_version": "109",
   "background": {

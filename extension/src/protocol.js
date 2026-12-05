@@ -21,6 +21,7 @@ export const ACTION = {
   SCREEN_KEYFRAME: 'screen.keyframe',
   KEEP_AWAKE: 'power.keep_awake',
   AGENT_UPDATE: 'agent.update',
+  NOTIFY: 'notify.show',
 }
 
 export const CODE = { UNSUPPORTED: 'unsupported', BAD_REQUEST: 'bad_request', ERROR: 'error' }
@@ -139,6 +140,50 @@ export const CAPABILITIES = {
   clipboard: false,
   keep_awake: true, // chrome.power.requestKeepAwake('display')
   self_update: true, // assisted: opens the update page, reloads when new files are on disk
+  notify: true, // small popup window (notify.html), closes itself
+}
+
+const fpHex = (s) => String(s || '').toLowerCase().replace(/[^0-9a-f]/g, '')
+
+/**
+ * Finds the console after its IP changed: probes /api/agent/identity on every
+ * address of the old URL's /24 (same scheme and port) and returns the origin
+ * whose fingerprint matches, or null. Hostnames are not scanned.
+ */
+export async function scanSubnet(base, fp, fetchFn, { concurrency = 32, timeoutMs = 1500 } = {}) {
+  let u
+  try {
+    u = new URL(base)
+  } catch {
+    return null
+  }
+  const m = /^(\d+)\.(\d+)\.(\d+)\.\d+$/.exec(u.hostname)
+  const want = fpHex(fp)
+  if (!m || !want) return null
+  const hosts = []
+  for (let i = 1; i < 255; i++) hosts.push(`${m[1]}.${m[2]}.${m[3]}.${i}`)
+  let found = null
+  let next = 0
+  const probe = async (host) => {
+    const origin = `${u.protocol}//${host}${u.port ? ':' + u.port : ''}`
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), timeoutMs)
+    try {
+      const res = await fetchFn(origin + '/api/agent/identity', { signal: ctl.signal })
+      if (!res.ok) return
+      const j = await res.json()
+      if (j.service === 'proctornode-console' && fpHex(j.fingerprint) === want) found ??= origin
+    } catch {
+      // nothing there
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const worker = async () => {
+    while (!found && next < hosts.length) await probe(hosts[next++])
+  }
+  await Promise.all(Array.from({ length: concurrency }, worker))
+  return found
 }
 
 /** Dotted version compare: is a newer than b ("0.10.0" > "0.9.1")? Missing parts count as 0. */

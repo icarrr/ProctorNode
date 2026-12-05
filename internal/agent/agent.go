@@ -124,6 +124,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		"state", a.Store.Path())
 
 	backoff := newBackoff(time.Second, 30*time.Second)
+	fails := 0
 	for ctx.Err() == nil {
 		err := a.step(ctx)
 		if ctx.Err() != nil {
@@ -131,12 +132,51 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		if err == nil {
 			backoff.reset() // clean session ended (console restart); retry soon
+			fails = 0
 		} else {
 			a.Log.Warn("connection problem", "err", err)
+			if !errors.Is(err, errUnauthorized) {
+				fails++
+			}
+			// The console may have a new IP (DHCP): look for its beacon.
+			if fails >= relocateAfter && a.relocate(ctx) {
+				fails = 0
+				backoff.reset()
+				continue
+			}
 		}
 		sleep(ctx, backoff.next())
 	}
 	return nil
+}
+
+// relocateAfter is how many failed connects in a row start a beacon search.
+const relocateAfter = 3
+
+// relocateWait is how long one search listens; beacons come every 3 s.
+var relocateWait = 10 * time.Second
+
+// relocate listens for the pinned console's beacon and, if it now answers on
+// another address, switches to it. Only the URL changes: the device keeps its
+// id, token and pin, so it reconnects as the same approved device.
+func (a *Agent) relocate(ctx context.Context) bool {
+	st, err := a.Store.Load()
+	if err != nil || a.DiscoveryPort <= 0 || st.ServerURL == "" || st.Fingerprint == "" {
+		return false
+	}
+	dctx, cancel := context.WithTimeout(ctx, relocateWait)
+	defer cancel()
+	found, err := discovery.ListenFor(dctx, a.DiscoveryPort, func(f discovery.Found) bool {
+		return f.Fingerprint != "" && tlspin.Equal(f.Fingerprint, st.Fingerprint)
+	})
+	if err != nil || strings.TrimRight(found.URL, "/") == strings.TrimRight(st.ServerURL, "/") {
+		return false
+	}
+	if _, err := a.Store.Update(func(s *State) { s.ServerURL = found.URL }); err != nil {
+		return false
+	}
+	a.Log.Warn("console moved to a new address", "from", st.ServerURL, "to", found.URL)
+	return true
 }
 
 // step performs one attempt: find the console, enroll if needed, connect.

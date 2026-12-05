@@ -1,10 +1,13 @@
 import {
   ACTION, CAPABILITIES, CODE, EVENT, PROTOCOL_VERSION, T, b64url, buildBlockRules, cleanName, decode, encode,
-  enforcing, evaluateTabs, fail, frameHeader, ok, versionNewer,
+  enforcing, evaluateTabs, fail, frameHeader, ok, scanSubnet, versionNewer,
 } from './protocol.js'
 
 /** Keep in sync with manifest.json (a test checks). */
-export const AGENT_VERSION = '0.6.2'
+export const AGENT_VERSION = '0.7.1'
+
+/** Failed connects in a row before scanning for a console that changed IP. */
+const RELOCATE_AFTER = 3
 
 /** chrome.tabs.captureVisibleTab allows 2 calls per second. */
 const MIN_CAPTURE_MS = 550
@@ -158,22 +161,64 @@ export class Agent {
     this.connecting = true
     try {
       const cfg = await this.d.storage.managed()
-      const server = (cfg.server_url || '').replace(/\/+$/, '')
-      if (!server) throw new Error('server_url is not configured in the managed policy')
+      const configured = (cfg.server_url || '').replace(/\/+$/, '')
+      if (!configured) throw new Error('server_url is not configured in the managed policy')
 
-      let st = await this.d.storage.get(['server_url', 'device_id', 'device_token'])
-      if (st.server_url !== server) {
-        await this.d.storage.remove(['device_id', 'device_token'])
-        await this.d.storage.set({ server_url: server })
-        st = { server_url: server }
+      let st = await this.d.storage.get(['server_url', 'device_id', 'device_token', 'found_url', 'found_for'])
+      if (st.server_url !== configured && st.found_url === configured) {
+        // The configured address caught up with the found one (an update downloaded from the
+        // moved console writes its new address into config.json): same console, same enrollment.
+        await this.d.storage.remove(['found_url', 'found_for'])
+        await this.d.storage.set({ server_url: configured })
+        st = { ...st, server_url: configured, found_url: undefined, found_for: undefined }
+      } else if (st.server_url !== configured) {
+        // A new configured console: new enrollment, and any address found for the old one is void.
+        await this.d.storage.remove(['device_id', 'device_token', 'found_url', 'found_for', 'console_fp'])
+        await this.d.storage.set({ server_url: configured })
+        st = { server_url: configured }
       }
+      // The console moved (new IP) and was found by scanning: use that address, same enrollment.
+      let server = st.found_for === configured && st.found_url ? st.found_url : configured
+      if (this.fails >= RELOCATE_AFTER) server = (await this.relocate(configured, server)) || server
       if (!st.device_id) st = await this.register(server)
       this.openSocket(server, st.device_id, st.device_token)
     } catch (e) {
       this.d.log('connect failed:', e.message)
+      this.fails = (this.fails || 0) + 1
       this.scheduleRetry()
     } finally {
       this.connecting = false
+    }
+  }
+
+  /**
+   * After repeated failures, scan the old address's subnet (at most once a
+   * minute) for the console with the remembered fingerprint. Returns the new
+   * origin, or null.
+   */
+  async relocate(configured, server) {
+    const now = Date.now()
+    if (now - (this.lastScan || 0) < 60000) return null
+    this.lastScan = now
+    const { console_fp: fp } = await this.d.storage.get(['console_fp'])
+    if (!fp) return null
+    this.d.log('console unreachable; scanning the network for it')
+    const found = await scanSubnet(server, fp, this.d.fetch)
+    if (!found || found === server) return null
+    await this.d.storage.set({ found_url: found, found_for: configured })
+    this.d.log(`console moved from ${server} to ${found}`)
+    this.fails = 0
+    return found
+  }
+
+  /** Remembers the console's fingerprint, so a moved console can be recognised. */
+  async rememberConsole(server) {
+    try {
+      const res = await this.d.fetch(`${server}/api/agent/identity`)
+      const j = res.ok ? await res.json() : {}
+      if (j.fingerprint) await this.d.storage.set({ console_fp: j.fingerprint })
+    } catch {
+      // older console without the endpoint: no relocation for now
     }
   }
 
@@ -212,6 +257,8 @@ export class Agent {
     ws.onopen = async () => {
       opened = true
       this.backoff = 1000
+      this.fails = 0
+      this.rememberConsole(server)
       this.send(T.HELLO, {
         protocol_version: PROTOCOL_VERSION,
         agent_version: AGENT_VERSION,
@@ -236,6 +283,7 @@ export class Agent {
         this.d.log('console rejected device credentials; re-enrolling')
         await this.d.storage.remove(['device_id', 'device_token'])
       }
+      if (!opened) this.fails = (this.fails || 0) + 1
       this.scheduleRetry()
     }
   }
@@ -339,6 +387,13 @@ export class Agent {
           await this.applyBlocking()
           this.checkPolicy().catch((e) => this.d.log('policy check failed:', e.message))
           return ok()
+        }
+        case ACTION.NOTIFY: {
+          const text = String((cmd.params || {}).text || '')
+          if (!text) return fail(CODE.BAD_REQUEST, 'invalid notify.show params')
+          if (!this.d.notify) return fail(CODE.UNSUPPORTED, 'messages not available')
+          await this.d.notify.show(text)
+          return ok({ applied: true })
         }
         case ACTION.KEEP_AWAKE:
           await this.d.power.set(!!(cmd.params || {}).on)

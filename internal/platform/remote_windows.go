@@ -49,6 +49,7 @@ const (
 
 	wsExNoActivate = 0x08000000
 	swpNoActivate  = 0x0010
+	dtEndEllipsis  = 0x8000
 )
 
 type bitmapInfoHeader struct {
@@ -238,9 +239,12 @@ func (d *winDesktop) Banner(text string) error {
 			}
 			return nil
 		}
+		cx, _, _ := procGetSystemMetrics.Call(smCXScreen)
+		// shortcut: width estimated at ~11 px per character of Segoe UI 20 (too-long text ends in "…"); measure with DT_CALCRECT if it looks off on high-DPI screens.
+		bw := uintptr(len([]rune(text)))*11 + 48
+		bw = min(max(bw, 560), cx)
+		const bh = 44
 		if d.banner == 0 {
-			cx, _, _ := procGetSystemMetrics.Call(smCXScreen)
-			const bw, bh = 560, 44
 			inst, _, _ := procGetModuleHandleW.Call(0)
 			hwnd, _, err := procCreateWindowExW.Call(wsExTopmost|wsExToolWindow|wsExNoActivate,
 				uintptr(unsafe.Pointer(className)), 0, wsPopup|wsVisible,
@@ -249,6 +253,8 @@ func (d *winDesktop) Banner(text string) error {
 				return err
 			}
 			d.banner = hwnd
+		} else {
+			procSetWindowPos.Call(d.banner, hwndTopmost, (cx-bw)/2, 0, bw, bh, swpShowWindow|swpNoActivate)
 		}
 		procInvalidateRect.Call(d.banner, 0, 1)
 		return nil
@@ -271,7 +277,7 @@ func (d *winDesktop) paintBanner(hwnd uintptr) {
 	f, _, _ := procCreateFontW.Call(fontHeight(20), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	old, _, _ := procSelectObject.Call(hdc, f)
 	t := stringPtr(d.bannerText)
-	procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(t)), ^uintptr(0), uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtSingleLine)
+	procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(t)), ^uintptr(0), uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis)
 	procSelectObject.Call(hdc, old)
 	procDeleteObject.Call(f)
 }

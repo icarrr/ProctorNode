@@ -132,6 +132,21 @@ func (a *Agent) dispatch(ctx context.Context, cmd protocol.Command) protocol.Res
 		a.Log.Info("lock state set by console", "locked", p.Locked, "applied", applied, "note", note)
 		return protocol.ResultOK(protocol.LockResult{Applied: applied, Note: note})
 
+	case protocol.ActionNotify:
+		if !caps.Notify {
+			return protocol.ResultError(protocol.CodeUnsupported, platform.ErrUnsupported)
+		}
+		var p protocol.NotifyParams
+		if json.Unmarshal(cmd.Params, &p) != nil || p.Text == "" {
+			return protocol.ResultError(protocol.CodeBadRequest, errors.New("invalid notify.show params"))
+		}
+		// Live only: with no helper (nobody logged in) the message is dropped and the console told why.
+		if err := a.toHelper(helperipc.TNotify, p); err != nil {
+			return protocol.ResultOK(protocol.LockResult{Applied: false, Note: err.Error()})
+		}
+		a.Log.Info("message shown", "text", p.Text)
+		return protocol.ResultOK(protocol.LockResult{Applied: true})
+
 	case protocol.ActionScreenStart, protocol.ActionScreenStop, protocol.ActionScreenKeyframe:
 		if !caps.Screen {
 			return protocol.ResultError(protocol.CodeUnsupported, platform.ErrUnsupported)

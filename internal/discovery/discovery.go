@@ -109,6 +109,12 @@ func broadcastAddrs() []net.IP {
 
 // Listen waits for the first valid beacon on udpPort.
 func Listen(ctx context.Context, udpPort int) (Found, error) {
+	return ListenFor(ctx, udpPort, nil)
+}
+
+// ListenFor waits for the first valid beacon that accept approves (nil
+// accepts any), so another console on the LAN does not end the wait.
+func ListenFor(ctx context.Context, udpPort int, accept func(Found) bool) (Found, error) {
 	lc := net.ListenConfig{Control: enableBroadcast}
 	pc, err := lc.ListenPacket(ctx, "udp4", ":"+strconv.Itoa(udpPort))
 	if err != nil {
@@ -126,7 +132,7 @@ func Listen(ctx context.Context, udpPort int) (Found, error) {
 			}
 			return Found{}, err
 		}
-		if f, err := parse(buf[:n], from); err == nil {
+		if f, err := parse(buf[:n], from); err == nil && (accept == nil || accept(f)) {
 			return f, nil
 		}
 	}

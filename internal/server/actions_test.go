@@ -357,7 +357,7 @@ func TestLockIsDesiredStateAndResentOnConnect(t *testing.T) {
 	}
 	// Each agent first gets the on-connect push of the stored state (unlocked).
 	cmd := online.next(t, func(c protocol.Command) bool { return strings.Contains(string(c.Params), `"locked":true`) })
-	if cmd.Action != protocol.ActionLockSet || !strings.Contains(string(cmd.Params), "09:00") {
+	if cmd.Action != protocol.ActionLockSet || !strings.Contains(string(cmd.Params), `"pc-online — Exam starts at 09:00"`) {
 		t.Fatalf("lock command: %s %s", cmd.Action, cmd.Params)
 	}
 
@@ -369,8 +369,18 @@ func TestLockIsDesiredStateAndResentOnConnect(t *testing.T) {
 	// ...and delivered when it connects.
 	off := h.connectAgent(t, "pc-off", lockCaps, true, lockReply(true, ""))
 	cmd = off.next(t, func(c protocol.Command) bool { return c.Action == protocol.ActionLockSet })
-	if !strings.Contains(string(cmd.Params), `"locked":true`) {
+	if !strings.Contains(string(cmd.Params), `"locked":true`) || !strings.Contains(string(cmd.Params), `"pc-off — Exam starts at 09:00"`) {
 		t.Fatalf("on connect: %s %s", cmd.Action, cmd.Params)
+	}
+
+	// Renaming a locked device re-sends the lock with the new name.
+	h.do("PATCH", "/api/devices/"+offID, map[string]any{"name": "Seat 12"}, nil)
+	cmd = off.next(t, func(c protocol.Command) bool { return strings.Contains(string(c.Params), "Seat 12") })
+	if !strings.Contains(string(cmd.Params), `"Seat 12 — Exam starts at 09:00"`) {
+		t.Fatalf("after rename: %s", cmd.Params)
+	}
+	if d, _ = h.srv.Devices.Get(ctx, offID); d.LockMessage != "Exam starts at 09:00" {
+		t.Fatalf("stored message changed: %q", d.LockMessage)
 	}
 
 	// Unlock clears the message and is audited per device.
@@ -429,5 +439,40 @@ func TestKeepAwakeRoomToggle(t *testing.T) {
 	pc.next(t, awakeIs(false))
 	if on, _ := h.srv.Audit.List(ctx, audit.Filter{Action: audit.ActionKeepAwakeOn}); len(on) != 3 {
 		t.Fatalf("audit on: %d", len(on))
+	}
+}
+
+func TestNotifyShowsNamedMessage(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	shown := func(protocol.Command) *protocol.Result {
+		r := protocol.ResultOK(protocol.LockResult{Applied: true})
+		return &r
+	}
+	pc := h.connectAgent(t, "pc-online", protocol.Capabilities{Notify: true}, true, shown)
+	old := h.connectAgent(t, "pc-old", protocol.Capabilities{}, true, okReply)
+
+	if code := h.do("POST", "/api/actions", map[string]any{"action": "notify", "message": "  ", "device_ids": []string{pc.id}}, nil); code != http.StatusBadRequest {
+		t.Fatalf("empty message: %d", code)
+	}
+	var results []ActionResult
+	h.do("POST", "/api/actions", map[string]any{
+		"action": "notify", "message": "10 minutes left", "device_ids": []string{pc.id, old.id},
+	}, &results)
+	got := map[string]ActionResult{}
+	for _, r := range results {
+		got[r.DeviceID] = r
+	}
+	if got[pc.id].Status != StatusOK || got[old.id].Status != StatusUnsupported {
+		t.Fatalf("results: %+v", results)
+	}
+	cmd := pc.next(t, func(c protocol.Command) bool { return c.Action == protocol.ActionNotify })
+	var p protocol.NotifyParams
+	if json.Unmarshal(cmd.Params, &p) != nil || p.Text != "pc-online — 10 minutes left" {
+		t.Fatalf("params: %s", cmd.Params)
+	}
+	entries, _ := h.srv.Audit.List(context.Background(), audit.Filter{Action: audit.ActionSendMessage})
+	if len(entries) != 2 || !strings.Contains(entries[0].Detail+entries[1].Detail, "10 minutes left") {
+		t.Fatalf("audit: %+v", entries)
 	}
 }

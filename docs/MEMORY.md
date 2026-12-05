@@ -443,6 +443,41 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - Operators UI: list, add, delete (never yourself, never the last one); change own password (needs
   the current one; other sessions end, this one gets a fresh cookie). Everyone is still admin.
 
+## Device name, messages and exam report (2026-12-05)
+- **Device name on the client** comes from the server, never from the agent: `lockText` in
+  `internal/server/actions.go` prefixes the admin-set name to the lock text and to messages. This works on
+  old agents too, because they render the lock message as-is. A rename while locked re-pushes the lock.
+- **Send message** (`notify` action → `notify.show`, capability `notify`):
+  - Live only. It is not stored, and offline devices don't get it later.
+  - Shown for 15 s.
+  - Windows and Linux reuse the remote-assistance banner. The helper's `banner` type restores the remote
+    text afterwards, so there is no second window.
+  - The browser agent opens a small popup window (`notify.html`, text from the URL as `textContent`) instead of
+    `chrome.notifications`, so no new manifest permission is needed. Extension 0.7.0.
+- **Exam report**: `GET /api/exams/{id}/report.csv`, alerts plus audit, oldest first.
+  - Audit entries are matched by exam name. A rename loses older entries; add `exam_id` to `audit_log` if that matters.
+  - Cells starting with `= + - @` get a leading `'`, because names come from student machines.
+
+## Console moved to a new IP (2026-12-05)
+- **Identity = the cert fingerprint**, which survives an IP change. The cert is never regenerated.
+  Agents switch only when the new address proves to be the same console, and they change **only the
+  URL**: the device id, token and pin are kept, so there is no re-approval.
+- **Native agent**: after 3 failed connects in a row (not 401), it listens 10 s for a beacon with the pinned
+  fingerprint (`discovery.ListenFor` skips other consoles), then updates `server_url` (`Agent.relocate`). TLS
+  still checks the pin.
+- **Browser agent**: there is no UDP in MV3, so after 3 failures (at most once a minute) it scans the old IP's
+  /24 on the same scheme and port for `GET /api/agent/identity` (public, CORS `*`; the same data the beacon
+  broadcasts).
+  - It stores `found_url` and `found_for` (the configured URL it overrides). A new policy URL voids them.
+  - When `config.json` catches up (a self-update downloaded from the moved console writes its new host),
+    the enrollment is kept.
+  - The fingerprint is remembered after each connect (`console_fp`). A plain-HTTP-only console has no
+    fingerprint, so there is no scan.
+  - Hostnames are not scanned.
+- **Limit:** over plain HTTP, a LAN host could fake the identity reply and receive one device's token. This
+  is the same exposure plain-HTTP enrollment already has.
+- **Advice to operators:** a DHCP reservation for the console PC (README).
+
 ## Deferred (with reason)
 - H.264/VP8: needs CGO. JPEG tiles are enough on a LAN.
 - macOS agent: needs CGO and TCC permission prompts; not a target.

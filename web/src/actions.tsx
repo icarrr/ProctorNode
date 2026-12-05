@@ -17,8 +17,10 @@ export interface ActionDef {
   confirm: (n: number) => string
   /** Offline devices are accepted and get the change when they reconnect. */
   allowOffline?: boolean
-  /** Ask for an optional message shown on the client. */
+  /** Ask for a message shown on the client. */
   withMessage?: boolean
+  /** The message must not be empty (Send stays disabled until it is set). */
+  messageRequired?: boolean
   /** Extra per-device rule; returns why the device is skipped, or null. */
   extra?: (d: Device) => string | null
 }
@@ -41,6 +43,16 @@ export const ACTIONS: ActionDef[] = [
     destructive: false,
     allowOffline: true,
     confirm: (n) => `Unlock ${n} computer${n === 1 ? '' : 's'}?`,
+  },
+  {
+    key: 'notify',
+    label: 'Send message',
+    capability: 'notify',
+    destructive: false,
+    withMessage: true,
+    messageRequired: true,
+    confirm: (n) =>
+      `Show a message on ${n} screen${n === 1 ? '' : 's'} for 15 seconds? Each one starts with the computer's name. Offline computers don't get it.`,
   },
   {
     key: 'keep_awake',
@@ -162,10 +174,10 @@ export function ActionDialog(props: { action: ActionDef; devices: Device[]; onCl
           )}
           {action.withMessage && eligible.length > 0 && (
             <label class="form-inline">
-              Message on screen <span class="muted">(optional)</span>
+              Message on screen {!action.messageRequired && <span class="muted">(optional)</span>}
               <input
                 maxLength={200}
-                placeholder="Please wait..."
+                placeholder={action.messageRequired ? '10 minutes left' : 'Please wait...'}
                 value={message}
                 onInput={(e) => setMessage(e.currentTarget.value)}
               />
@@ -180,7 +192,7 @@ export function ActionDialog(props: { action: ActionDef; devices: Device[]; onCl
               <button
                 class={action.destructive ? 'btn btn-danger' : 'btn btn-primary'}
                 onClick={run}
-                disabled={phase === 'running'}
+                disabled={phase === 'running' || (action.messageRequired && !message.trim())}
               >
                 {phase === 'running' ? 'Sending…' : `${action.label} ${eligible.length}`}
               </button>

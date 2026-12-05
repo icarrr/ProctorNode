@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -285,7 +286,7 @@ func TestDispatchRejectsUnsupported(t *testing.T) {
 		Capabilities: func() protocol.Capabilities { return protocol.Capabilities{} },
 		Power:        &fakePower{},
 	}
-	for _, action := range []string{protocol.ActionRestart, protocol.ActionShutdown, protocol.ActionProcesses, "bogus"} {
+	for _, action := range []string{protocol.ActionRestart, protocol.ActionShutdown, protocol.ActionProcesses, protocol.ActionNotify, "bogus"} {
 		res := a.dispatch(context.Background(), protocol.Command{Action: action})
 		if res.OK || res.Code != protocol.CodeUnsupported {
 			t.Errorf("%s: %+v", action, res)
@@ -362,4 +363,71 @@ func TestKeepAwakeReappliedAtStart(t *testing.T) {
 		a.Capabilities = func() protocol.Capabilities { return protocol.Capabilities{KeepAwake: true} }
 	})
 	waitFor(t, "held after start", aw.Held)
+}
+
+func TestNotifyWithoutHelperReportsNotShown(t *testing.T) {
+	a := &Agent{
+		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Capabilities: func() protocol.Capabilities { return protocol.Capabilities{Notify: true} },
+	}
+	p, _ := json.Marshal(protocol.NotifyParams{Text: "PC-1 — hi"})
+	res := a.dispatch(context.Background(), protocol.Command{Action: protocol.ActionNotify, Params: p})
+	var lr protocol.LockResult
+	if !res.OK || json.Unmarshal(res.Data, &lr) != nil || lr.Applied || lr.Note == "" {
+		t.Fatalf("no helper: %+v %+v", res, lr)
+	}
+	if res := a.dispatch(context.Background(), protocol.Command{Action: protocol.ActionNotify}); res.Code != protocol.CodeBadRequest {
+		t.Fatalf("empty params: %+v", res)
+	}
+}
+
+func TestRelocateFollowsPinnedConsoleBeacon(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Update(func(s *State) {
+		s.ServerURL, s.Fingerprint, s.DeviceID, s.DeviceToken = "https://10.255.255.1:8443", "aa:bb", "dev_1", "tok"
+	})
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := pc.LocalAddr().(*net.UDPAddr).Port
+	pc.Close()
+	a := &Agent{Store: store, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), DiscoveryPort: port}
+	old := relocateWait
+	relocateWait = 2 * time.Second
+	t.Cleanup(func() { relocateWait = old })
+
+	// A beacon from another console first, then ours; both from 127.0.0.1.
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		conn, err := net.Dial("udp4", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			conn.Write([]byte(`{"service":"proctornode-console","version":1,"scheme":"https","port":9443,"fingerprint":"cc:dd"}`))
+			conn.Write([]byte(`{"service":"proctornode-console","version":1,"scheme":"https","port":8443,"fingerprint":"AA:BB"}`))
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}()
+	if !a.relocate(context.Background()) {
+		t.Fatal("did not relocate")
+	}
+	st, _ := store.Load()
+	if st.ServerURL != "https://127.0.0.1:8443" || st.DeviceID != "dev_1" || st.DeviceToken != "tok" || st.Fingerprint != "aa:bb" {
+		t.Fatalf("state after move: %+v", st)
+	}
+	// Same address again: nothing to do.
+	if a.relocate(context.Background()) {
+		t.Fatal("relocated to the same address")
+	}
 }

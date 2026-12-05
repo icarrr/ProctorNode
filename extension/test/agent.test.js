@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGENT_VERSION, Agent } from '../src/agent.js'
-import { b64url, buildBlockRules, cleanName, frameHeader, needsKeepalive, versionNewer } from '../src/protocol.js'
+import { b64url, buildBlockRules, cleanName, frameHeader, needsKeepalive, scanSubnet, versionNewer } from '../src/protocol.js'
 
 class FakeWS {
   static last = null
@@ -383,6 +383,77 @@ test('keep-awake command holds the request and telemetry reports it', async () =
   assert.equal((await agent.telemetry()).awake, true)
   await ws.receive({ type: 'command', id: 'k2', payload: { action: 'power.keep_awake', params: { on: false } } })
   assert.equal(deps.power.on, false)
+})
+
+test('notify.show opens the message window; empty text is refused', async () => {
+  const shown = []
+  const { deps } = makeDeps({ notify: { show: async (t) => shown.push(t) } })
+  const { ws } = await connected(deps)
+  await ws.receive({ type: 'command', id: 'n1', payload: { action: 'notify.show', params: { text: 'PC-1 — 10 minutes left' } } })
+  assert.equal(ws.sent.find((m) => m.id === 'n1').payload.ok, true)
+  assert.deepEqual(shown, ['PC-1 — 10 minutes left'])
+  await ws.receive({ type: 'command', id: 'n2', payload: { action: 'notify.show', params: {} } })
+  assert.equal(ws.sent.find((m) => m.id === 'n2').payload.code, 'bad_request')
+})
+
+// Console moved (new IP) ------------------------------------------------------
+
+const identityAt = (origin, fingerprint) => async (url) => {
+  if (url === origin + '/api/agent/identity') return { ok: true, json: async () => ({ service: 'proctornode-console', fingerprint }) }
+  throw new Error('connection refused')
+}
+
+test('scanSubnet finds the console with the same fingerprint on the old /24', async () => {
+  assert.equal(await scanSubnet('http://192.168.1.10:8080', 'aa:bb', identityAt('http://192.168.1.57:8080', 'AA:BB')), 'http://192.168.1.57:8080')
+  assert.equal(await scanSubnet('http://192.168.1.10:8080', 'aa:bb', identityAt('http://192.168.1.57:8080', 'cc:dd')), null)
+  assert.equal(await scanSubnet('http://console.local:8080', 'aa:bb', identityAt('http://192.168.1.57:8080', 'aa:bb')), null)
+  assert.equal(await scanSubnet('http://192.168.1.10:8080', '', identityAt('http://192.168.1.57:8080', '')), null)
+})
+
+test('after repeated failures the agent follows the moved console and keeps its enrollment', async () => {
+  const { deps, local } = makeDeps()
+  deps.storage.managed = async () => ({ server_url: 'http://192.168.1.10:8080' })
+  Object.assign(local, { server_url: 'http://192.168.1.10:8080', device_id: 'dev_1', device_token: 'secret', console_fp: 'AA:BB' })
+  deps.fetch = identityAt('http://192.168.1.57:8080', 'AA:BB')
+  const a = new Agent(deps)
+  a.stopped = false // connect() by hand, without start()'s timers
+  a.fails = 3
+  await a.connect()
+  assert.equal(FakeWS.last.url, 'ws://192.168.1.57:8080/api/agent/ws')
+  assert.equal(local.device_id, 'dev_1')
+  assert.equal(local.found_url, 'http://192.168.1.57:8080')
+  assert.equal(local.found_for, 'http://192.168.1.10:8080')
+
+  // Next connect uses the found address without scanning again.
+  a.ws = null
+  await a.connect()
+  assert.equal(FakeWS.last.url, 'ws://192.168.1.57:8080/api/agent/ws')
+
+  // An update from the moved console writes its address into config.json: same enrollment.
+  deps.storage.managed = async () => ({ server_url: 'http://192.168.1.57:8080' })
+  a.ws = null
+  await a.connect()
+  assert.equal(local.device_id, 'dev_1')
+  assert.equal(local.found_url, undefined)
+  assert.equal(local.server_url, 'http://192.168.1.57:8080')
+
+  // A different console in the policy: fresh enrollment, found address forgotten.
+  deps.storage.managed = async () => ({ server_url: 'http://10.0.0.5:8080' })
+  deps.fetch = async () => ({ ok: true, json: async () => ({ device_id: 'dev_2', device_token: 't2' }) })
+  a.ws = null
+  await a.connect()
+  assert.equal(local.device_id, 'dev_2')
+  assert.equal(local.console_fp, undefined)
+})
+
+test('a connected agent remembers the console fingerprint', async () => {
+  const { deps, local } = makeDeps()
+  const base = deps.fetch
+  deps.fetch = async (url, opts) =>
+    url.endsWith('/api/agent/identity') ? { ok: true, json: async () => ({ service: 'proctornode-console', fingerprint: 'AA:BB' }) } : base(url, opts)
+  await connected(deps)
+  await tick()
+  assert.equal(local.console_fp, 'AA:BB')
 })
 
 // Assisted self-update ---------------------------------------------------------

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,7 +49,7 @@ type actionRequest struct {
 	Action    string   `json:"action"`
 	DeviceIDs []string `json:"device_ids"`
 	RoomID    *int64   `json:"room_id"`
-	Message   string   `json:"message"` // lock only
+	Message   string   `json:"message"` // lock (optional) and notify (required)
 }
 
 // ActionResult is one device's outcome.
@@ -71,7 +72,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	isLock := req.Action == "lock" || req.Action == "unlock"
 	isAwake := req.Action == "keep_awake" || req.Action == "allow_sleep"
 	isUpdate := req.Action == "update_agent"
-	if !ok && !isLock && !isAwake && !isUpdate {
+	isNotify := req.Action == "notify"
+	if !ok && !isLock && !isAwake && !isUpdate && !isNotify {
 		writeError(w, http.StatusBadRequest, "unknown action "+req.Action)
 		return
 	}
@@ -81,6 +83,11 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Message) > 500 {
 		writeError(w, http.StatusBadRequest, "message too long")
+		return
+	}
+	req.Message = strings.TrimSpace(req.Message)
+	if isNotify && req.Message == "" {
+		writeError(w, http.StatusBadRequest, "message required")
 		return
 	}
 	if len(req.DeviceIDs) > maxActionTargets {
@@ -115,6 +122,9 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		case isUpdate:
 			res = s.updateAgent(r.Context(), d)
 			def.audit = audit.ActionUpdateAgent
+		case isNotify:
+			res = s.sendNotify(r.Context(), d, req.Message)
+			def.audit = audit.ActionSendMessage
 		default:
 			res = s.runOnDevice(r.Context(), d, def)
 		}
@@ -131,6 +141,9 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			detail = ""
+		}
+		if isNotify {
+			detail = strings.TrimSpace(req.Message + " " + detail)
 		}
 		s.Audit.Record(r.Context(), user, def.audit, d.Name, detail, result)
 		mu.Lock()
@@ -206,6 +219,28 @@ func (s *Server) runOnDevice(ctx context.Context, d device.Device, def actionDef
 	return withResult(out, res, err)
 }
 
+// sendNotify shows a short message on a connected device's screen. It is live
+// only: an offline device does not get it later.
+func (s *Server) sendNotify(ctx context.Context, d device.Device, msg string) ActionResult {
+	out := ActionResult{DeviceID: d.ID, Name: d.Name}
+	if st := s.checkDevice(d, func(c protocol.Capabilities) bool { return c.Notify }); st != "" {
+		out.Status = st
+		if st == StatusUnsupported {
+			out.Error = "agent too old or platform without messages"
+		}
+		return out
+	}
+	res, err := s.agents.request(ctx, d.ID, protocol.ActionNotify, protocol.NotifyParams{Text: lockText(d, msg)}, commandTimeout)
+	out = withResult(out, res, err)
+	if out.Status == StatusOK {
+		var lr protocol.LockResult
+		if json.Unmarshal(res.Data, &lr) == nil && !lr.Applied {
+			out.Error = lr.Note // e.g. nobody logged in: nothing on screen
+		}
+	}
+	return out
+}
+
 // setLock records the desired lock state and pushes it to the device if it
 // is online. Offline devices (and devices with nobody logged in) get it later.
 func (s *Server) setLock(ctx context.Context, d device.Device, locked bool, message string) ActionResult {
@@ -230,7 +265,7 @@ func (s *Server) setLock(ctx context.Context, d device.Device, locked bool, mess
 		out.Status = StatusQueued
 		return out
 	}
-	res, err := s.agents.request(ctx, d.ID, protocol.ActionLockSet, protocol.LockParams{Locked: locked, Message: message}, commandTimeout)
+	res, err := s.agents.request(ctx, d.ID, protocol.ActionLockSet, protocol.LockParams{Locked: locked, Message: lockText(d, message)}, commandTimeout)
 	out = withResult(out, res, err)
 	if out.Status == StatusOffline {
 		out.Status = StatusQueued
@@ -294,11 +329,20 @@ func (s *Server) pushLockState(d device.Device, caps protocol.Capabilities) {
 	}
 	go func() {
 		_, err := s.agents.request(contextBG(), d.ID, protocol.ActionLockSet,
-			protocol.LockParams{Locked: d.LockDesired, Message: d.LockMessage}, commandTimeout)
+			protocol.LockParams{Locked: d.LockDesired, Message: lockText(d, d.LockMessage)}, commandTimeout)
 		if err != nil {
 			s.Log.Debug("push lock state", "device", d.ID, "err", err)
 		}
 	}()
+}
+
+// lockText puts the console's device name on the lock screen; agents render Message as-is,
+// so this works without an agent update. The stored message stays unprefixed.
+func lockText(d device.Device, msg string) string {
+	if msg == "" {
+		return d.Name
+	}
+	return d.Name + " — " + msg
 }
 
 // withResult converts a transport error or agent Result into an ActionResult.

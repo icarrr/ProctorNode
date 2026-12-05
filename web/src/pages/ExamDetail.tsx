@@ -103,6 +103,9 @@ export function ExamDetail({ id }: { id: number }) {
               Screen Wall
             </button>
           )}
+          <a class="btn" href={`/api/exams/${exam.id}/report.csv`} download title="Alerts and audit entries as a CSV file">
+            Download report
+          </a>
           {exam.status !== 'completed' && (
             <button class="btn" onClick={() => setEditing(true)} title={exam.status === 'preparing' ? '' : 'Change the name, apps and websites; applies to the room at once'}>
               {exam.status === 'preparing' ? 'Edit' : 'Edit rules'}

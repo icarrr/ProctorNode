@@ -29,6 +29,7 @@ func Capabilities() protocol.Capabilities {
 		Screen:       remoteSupported(),
 		Input:        remoteSupported(),
 		KeepAwake:    keepAwakeSupported(),
+		Notify:       lockSupported(), // the banner needs the same desktop session as the lock overlay
 		// Replacing the binary needs the same privilege as power actions:
 		// the Windows service (SYSTEM) or root on Linux. Never a dev Mac.
 		SelfUpdate: powerSupported(),

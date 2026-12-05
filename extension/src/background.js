@@ -1,13 +1,14 @@
 /* global chrome */
 import { Agent } from './agent.js'
 import { needsKeepalive } from './protocol.js'
-import { device, downloads, lock, power, screen, storage, system, tabs, updater, watchLockWindow, web } from './chromeapi.js'
+import { device, downloads, lock, notify, power, screen, storage, system, tabs, updater, watchLockWindow, web } from './chromeapi.js'
 
 const agent = new Agent({
   storage,
   system,
   tabs,
   lock,
+  notify,
   downloads,
   device,
   screen,

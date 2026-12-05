@@ -204,3 +204,38 @@ func TestHelperRefreshesIdleScreen(t *testing.T) {
 		t.Fatalf("refresh came after %v; an idle screen should send nothing in between", d)
 	}
 }
+
+func TestHelperMessageBannerRestoresRemoteText(t *testing.T) {
+	old := notifyFor
+	notifyFor = 50 * time.Millisecond
+	t.Cleanup(func() { notifyFor = old })
+	d := &fakeDesktop{}
+	h := startHelper(t, d)
+	h.expect(t, "hello", isType(helperipc.THello))
+	bannerIs := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			d.mu.Lock()
+			got := d.banner
+			d.mu.Unlock()
+			if got == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("banner = %q, want %q", got, want)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	h.toHelper.JSON(helperipc.TNotify, protocol.NotifyParams{Text: "PC-023 — 10 minutes left"})
+	bannerIs("PC-023 — 10 minutes left")
+	bannerIs("") // gone after notifyFor
+
+	h.toHelper.JSON(helperipc.TRemoteBegin, helperipc.RemoteRequest{Operator: "admin"})
+	bannerIs("Remote assistance active · Operator: admin")
+	h.toHelper.JSON(helperipc.TNotify, protocol.NotifyParams{Text: "Save your work"})
+	bannerIs("Save your work")
+	bannerIs("Remote assistance active · Operator: admin") // remote text comes back
+}

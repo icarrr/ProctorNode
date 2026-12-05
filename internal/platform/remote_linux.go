@@ -137,13 +137,18 @@ func (d *x11Desktop) Banner(text string) error {
 	img := renderTextOn(text, 2, color.RGBA{0xDC, 0x26, 0x26, 0xFF})
 	const pad = 12
 	bw, bh := img.Bounds().Dx()+2*pad, img.Bounds().Dy()+2*pad
+	s := d.screen
+	x := max((int(s.WidthInPixels)-bw)/2, 0)
+	if d.banner != 0 {
+		// New text (a message replacing remote assistance or back): refit the strip.
+		xproto.ConfigureWindow(d.conn, d.banner, xproto.ConfigWindowX|xproto.ConfigWindowWidth|xproto.ConfigWindowHeight,
+			[]uint32{uint32(x), uint32(bw), uint32(bh)})
+	}
 	if d.banner == 0 {
 		win, err := xproto.NewWindowId(d.conn)
 		if err != nil {
 			return err
 		}
-		s := d.screen
-		x := (int(s.WidthInPixels) - bw) / 2
 		err = xproto.CreateWindowChecked(d.conn, s.RootDepth, win, s.Root, int16(x), 0, uint16(bw), uint16(bh), 0,
 			xproto.WindowClassInputOutput, s.RootVisual,
 			xproto.CwBackPixel|xproto.CwOverrideRedirect|xproto.CwEventMask,

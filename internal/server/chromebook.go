@@ -290,6 +290,7 @@ func (s *Server) PlainHandler(redirect http.Handler) http.Handler {
 	mux.HandleFunc("POST /api/agent/register", s.handleAgentRegister)
 	mux.HandleFunc("GET /api/agent/ws", s.handleAgentWS)
 	mux.HandleFunc("GET /api/agent/transfers/{id}/content", s.handleAgentTransferContent)
+	mux.HandleFunc("GET /api/agent/identity", s.handleAgentIdentity)
 	// Windows 7 setup (BuildWindows7Command): only the windows7 agents, whose
 	// SHA-256 the setup line checks, since this listener has no TLS.
 	mux.HandleFunc("GET /install/agent/{platform}", func(w http.ResponseWriter, r *http.Request) {
@@ -301,6 +302,14 @@ func (s *Server) PlainHandler(redirect http.Handler) http.Handler {
 	})
 	mux.Handle("/", redirect)
 	return s.securityHeaders(s.csrfGuard(mux))
+}
+
+// handleAgentIdentity lets a browser agent that lost the console (new IP)
+// recognise it while scanning the subnet. Nothing secret: the UDP beacon
+// broadcasts the same fingerprint. CORS is open so any address can be probed.
+func (s *Server) handleAgentIdentity(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	writeJSON(w, http.StatusOK, map[string]string{"service": "proctornode-console", "fingerprint": s.Info.Fingerprint})
 }
 
 // chromebookURL is the setup page address for operators to hand out, or ""

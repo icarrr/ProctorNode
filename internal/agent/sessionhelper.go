@@ -27,6 +27,8 @@ func RunSessionHelper(in io.Reader, out io.Writer, d platform.Desktop, user stri
 	defer d.Banner("")
 	defer d.Unlock()
 	defer st.stop()
+	bn := &banner{d: d}
+	defer bn.stop() // before Close: no timer may touch a closed desktop
 
 	if err := w.JSON(helperipc.THello, helperipc.Hello{Caps: d.Caps(), User: user, PID: os.Getpid()}); err != nil {
 		return err
@@ -77,10 +79,17 @@ func RunSessionHelper(in io.Reader, out io.Writer, d platform.Desktop, user stri
 		case helperipc.TRemoteBegin:
 			var p helperipc.RemoteRequest
 			if f.Decode(&p) == nil {
-				d.Banner("Remote assistance active · Operator: " + p.Operator)
+				bn.setRemote("Remote assistance active · Operator: " + p.Operator)
 			}
 		case helperipc.TRemoteEnd:
-			d.Banner("")
+			bn.setRemote("")
+		case helperipc.TNotify:
+			var p protocol.NotifyParams
+			if f.Decode(&p) == nil && p.Text != "" {
+				if err := bn.notify(p.Text); err != nil {
+					w.JSON(helperipc.TLog, helperipc.LogLine{Level: "warn", Msg: "message banner: " + err.Error()})
+				}
+			}
 
 		case helperipc.TKeepAwake:
 			var p protocol.KeepAwakeParams
@@ -95,6 +104,58 @@ func RunSessionHelper(in io.Reader, out io.Writer, d platform.Desktop, user stri
 		default:
 			w.JSON(helperipc.TLog, helperipc.LogLine{Level: "debug", Msg: "unhandled message " + f.Type})
 		}
+	}
+}
+
+// notifyFor is how long a console message stays on screen.
+var notifyFor = 15 * time.Second
+
+// banner shares the one on-screen strip between remote assistance (shown
+// for the whole session) and console messages (shown for notifyFor, then the
+// remote text, if any, comes back).
+type banner struct {
+	d      platform.Desktop
+	mu     sync.Mutex
+	remote string
+	timer  *time.Timer
+	gen    int // a timer only clears the message it was set for
+}
+
+func (b *banner) setRemote(text string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.remote = text
+	if b.timer == nil {
+		b.d.Banner(text)
+	}
+}
+
+func (b *banner) notify(text string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.timer != nil {
+		b.timer.Stop()
+	}
+	b.gen++
+	gen := b.gen
+	b.timer = time.AfterFunc(notifyFor, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.gen == gen {
+			b.timer = nil
+			b.d.Banner(b.remote)
+		}
+	})
+	return b.d.Banner(text)
+}
+
+func (b *banner) stop() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.gen++
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
 	}
 }
 

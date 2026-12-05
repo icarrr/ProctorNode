@@ -13,6 +13,7 @@ export interface Capabilities {
   clipboard: boolean
   keep_awake?: boolean
   self_update?: boolean
+  notify?: boolean
 }
 
 export interface Telemetry {

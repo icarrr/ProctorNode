@@ -89,6 +89,9 @@ async function onClick() {
 
 async function main() {
   server = String((await storage.managed()).server_url || '').replace(/\/+$/, '')
+  // The console changed IP and the agent found it again: download from where it is now.
+  const { found_url: foundUrl, found_for: foundFor } = await storage.get(['found_url', 'found_for'])
+  if (foundUrl && foundFor === server) server = foundUrl
   $('manual').href = `${server}/chromebook?update=${encodeURIComponent(want)}`
   $('title').textContent = want ? `Update ProctorNode to ${want}` : 'Update ProctorNode'
   if (want && !versionNewer(want, current)) {

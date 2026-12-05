@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Message from the proctor</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #dc2626; color: #fff; font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      body { display: grid; place-items: center; text-align: center; padding: 1rem; box-sizing: border-box; }
+      p { font-size: 1.4rem; font-weight: 600; margin: 0 0 1rem; overflow-wrap: anywhere; }
+      button { font: inherit; font-size: 1rem; padding: .4rem 1.4rem; border: 0; border-radius: 6px; background: #fff; color: #991b1b; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p id="message" role="alert"></p>
+      <button id="ok" autofocus>OK</button>
+    </main>
+    <script src="notify.js"></script>
+  </body>
+</html>

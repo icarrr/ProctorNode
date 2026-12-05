@@ -210,6 +210,13 @@ func TestChromebookSetupOverPlainHTTP(t *testing.T) {
 		return resp, b
 	}
 
+	h.srv.Info.Fingerprint = "AA:BB:CC"
+	resp, id := get("/api/agent/identity")
+	if resp.StatusCode != 200 || resp.Header.Get("Access-Control-Allow-Origin") != "*" ||
+		!strings.Contains(string(id), `"fingerprint":"`+h.srv.Info.Fingerprint+`"`) || !strings.Contains(string(id), `"service":"proctornode-console"`) {
+		t.Fatalf("identity: %d %s", resp.StatusCode, id)
+	}
+
 	resp, page := get("/chromebook")
 	if resp.StatusCode != 200 || !strings.Contains(string(page), `href="/install/chromebook.zip"`) || !strings.Contains(string(page), plain.URL) {
 		t.Fatalf("setup page: %d %s", resp.StatusCode, page)

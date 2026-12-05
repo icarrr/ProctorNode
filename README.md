@@ -260,6 +260,12 @@ add `--data-dir DIR` if the console uses one.
    see [`extension/README.md`](extension/README.md) for the trade-offs and the Google Admin route.
 5. Approve each device under **New devices waiting for approval**, and give it a name and room.
 
+**If the console PC's IP changes** (DHCP), agents find it again on their own and keep their approval.
+PCs listen for the console's UDP beacon. Chromebooks and browser agents scan the old address's /24
+for a console with the same certificate fingerprint. Both start after 3 failed connects, so it takes
+about a minute. To avoid the problem altogether, give the console PC a DHCP reservation or a
+static IP.
+
 ### Updating agents
 
 Agents update themselves from the console, so a new release doesn't need a visit to every PC.

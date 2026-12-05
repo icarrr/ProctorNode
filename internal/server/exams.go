@@ -2,11 +2,14 @@ package server
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/icarrr/proctornode/internal/audit"
 	"github.com/icarrr/proctornode/internal/device"
@@ -612,4 +615,91 @@ func abs(v int64) int64 {
 		return -v
 	}
 	return v
+}
+
+// handleExamReport downloads the exam's alerts and audit entries as one CSV,
+// oldest first, for the proctor to keep after the exam.
+func (s *Server) handleExamReport(w http.ResponseWriter, r *http.Request) {
+	id, err := pathInt(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid exam id")
+		return
+	}
+	ctx := r.Context()
+	e, err := s.Exams.Get(ctx, id)
+	if err != nil {
+		s.examError(w, err)
+		return
+	}
+	alerts, err := s.Exams.Alerts(ctx, id, 1000)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	// shortcut: matches audit entries by exam name, so a renamed exam loses entries from before
+	// the rename and similar names can mix; upgrade to an exam_id column on audit_log if that matters.
+	entries, err := s.Audit.List(ctx, audit.Filter{Query: e.Name, Limit: 500})
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+
+	type row struct {
+		at   int64
+		cols []string
+	}
+	ts := func(sec int64) string { return time.Unix(sec, 0).Format("2006-01-02 15:04:05") }
+	var rows []row
+	// Both lists come newest first; walk them backwards so equal times keep their order.
+	for i := len(entries) - 1; i >= 0; i-- {
+		en := entries[i]
+		rows = append(rows, row{en.CreatedAt, []string{ts(en.CreatedAt), "audit", en.Target,
+			en.Action, en.Detail, en.Actor, ""}})
+	}
+	for i := len(alerts) - 1; i >= 0; i-- {
+		a := alerts[i]
+		ackAt := ""
+		if a.AcknowledgedAt != nil {
+			ackAt = ts(*a.AcknowledgedAt)
+		}
+		rows = append(rows, row{a.CreatedAt, []string{ts(a.CreatedAt), "alert", a.DeviceName,
+			a.Kind + ": " + a.Name, a.Detail, a.AcknowledgedBy, ackAt}})
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].at < rows[j].at })
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="exam-%d-%s.csv"`, e.ID, slug(e.Name)))
+	w.Write([]byte("\uFEFF")) // BOM so Excel reads UTF-8
+	cw := csv.NewWriter(w)
+	cw.Write([]string{"time", "source", "device_or_target", "event", "detail", "by", "acknowledged_at"})
+	for _, rw := range rows {
+		for i, c := range rw.cols {
+			rw.cols[i] = csvSafe(c)
+		}
+		cw.Write(rw.cols)
+	}
+	cw.Flush()
+}
+
+// csvSafe stops a cell from running as a spreadsheet formula: process and URL
+// names come from student machines.
+func csvSafe(v string) string {
+	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+		return "'" + v
+	}
+	return v
+}
+
+// slug makes a name safe for a download file name.
+func slug(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case b.Len() > 0 && !strings.HasSuffix(b.String(), "-"):
+			b.WriteByte('-')
+		}
+	}
+	return strings.Trim(b.String(), "-")
 }
