@@ -373,7 +373,8 @@ Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect to HTTPS, plus Chromebook se
   `releases/latest.json` straight from the store (`<meta name="release-manifest">` in `site/public/index.html`;
   the same host is allowed in `connect-src` in `site/vercel.json`).
   Deploy by hand: in `site/`, `npx vercel@65.15.0 build --prod`, then `deploy --prebuilt --prod`. Building locally
-  lets `build.sh` reach `../internal`.
+  lets `build.sh` reach `../internal`. Pushes to `main` also deploy through the Vercel Git integration, which
+  needs the project's Root Directory set to `site`.
 
 ## Operations
 

@@ -130,6 +130,9 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
       `til1flqa8tlavgya.public.blob.vercel-storage.com`.
     - Deploy: run `vercel build --prod` then `vercel deploy --prebuilt --prod` in `site/`. A plain `vercel deploy`
       uploads only `site/`, so `build.sh` couldn't reach `../internal`.
+    - The project is also connected to GitHub, so every push to `main` builds. That needs the project setting
+      Root Directory = `site` (with "include files outside the root directory" on). Without it the build runs at
+      the repo root and fails with `sh: build.sh: No such file or directory` (2026-12-05).
   - The upload script keeps the newest 3 versions. There are no `latest/` copies, which halves storage.
   - Cost: Hobby is non-commercial and has a small transfer quota. Use Pro for commercial branding. R2 is the
     fallback, and switching to it only changes the upload script and the rewrite.
