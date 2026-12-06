@@ -102,6 +102,22 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 	user := userFrom(r.Context()).Username
 
+	// Set once here: the closure below runs concurrently and must only read def.
+	switch req.Action {
+	case "lock":
+		def.audit = audit.ActionLockDevice
+	case "unlock":
+		def.audit = audit.ActionUnlockDevice
+	case "keep_awake":
+		def.audit = audit.ActionKeepAwakeOn
+	case "allow_sleep":
+		def.audit = audit.ActionKeepAwakeOff
+	case "update_agent":
+		def.audit = audit.ActionUpdateAgent
+	case "notify":
+		def.audit = audit.ActionSendMessage
+	}
+
 	var mu sync.Mutex
 	results := missing
 	forEach(targets, bulkConcurrency, func(d device.Device) {
@@ -109,22 +125,12 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case isLock:
 			res = s.setLock(r.Context(), d, req.Action == "lock", req.Message)
-			def.audit = audit.ActionUnlockDevice
-			if req.Action == "lock" {
-				def.audit = audit.ActionLockDevice
-			}
 		case isAwake:
 			res = s.setKeepAwake(r.Context(), d, req.Action == "keep_awake")
-			def.audit = audit.ActionKeepAwakeOff
-			if req.Action == "keep_awake" {
-				def.audit = audit.ActionKeepAwakeOn
-			}
 		case isUpdate:
 			res = s.updateAgent(r.Context(), d)
-			def.audit = audit.ActionUpdateAgent
 		case isNotify:
 			res = s.sendNotify(r.Context(), d, req.Message)
-			def.audit = audit.ActionSendMessage
 		default:
 			res = s.runOnDevice(r.Context(), d, def)
 		}
