@@ -20,7 +20,7 @@ AGENT_TARGETS   := windows/amd64 windows/arm64 linux/amd64 linux/arm64
 GO_WIN7         ?=
 LEGACY_ARCHS    := amd64 386
 
-.PHONY: all web build test test-ext vet run run-desktop run-agent dist bundles extension desktop clean
+.PHONY: all web build test test-ext vet loadtest run run-desktop run-agent dist bundles extension desktop clean
 
 all: web build
 
@@ -50,6 +50,16 @@ vet:
 	go vet ./...
 	for t in $(AGENT_TARGETS); do GOOS=$${t%/*} GOARCH=$${t#*/} CGO_ENABLED=0 go vet ./... || exit 1; done
 	GOOS=windows GOARCH=386 CGO_ENABLED=0 go vet ./...  # the 32-bit windows7 agent
+
+## loadtest: simulated agents + Screen Wall viewers (internal/server/load_test.go), N=40 then
+## N=80; the N=80 run writes CPU/mutex/block profiles to $(LOADTEST_OUT)
+LOADTEST_OUT ?= .dev/loadtest
+LOADTEST    := go test -tags loadtest -run '^TestLoadHarness$$' -count=1 -timeout 10m -v
+loadtest:
+	mkdir -p $(LOADTEST_OUT)
+	LOAD_N=40 $(LOADTEST) ./internal/server
+	LOAD_N=80 $(LOADTEST) -o $(LOADTEST_OUT)/server.test -outputdir $(abspath $(LOADTEST_OUT)) -cpuprofile cpu-80.pprof \
+		-mutexprofile mutex-80.pprof -mutexprofilefraction 5 -blockprofile block-80.pprof -blockprofilerate 100000 ./internal/server
 
 ## run: console with a throwaway data dir in ./.dev
 run: build

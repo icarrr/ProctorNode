@@ -488,6 +488,20 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   is the same exposure plain-HTTP enrollment already has.
 - **Advice to operators:** a DHCP reservation for the console PC (README).
 
+## Load harness (2026-12-12)
+- `make loadtest` runs `internal/server/load_test.go` (build tag `loadtest`, so `make test` never builds it) at
+  N=40, then at N=80 with CPU, mutex and block profiles saved in `.dev/loadtest/`. Env vars: `LOAD_N`, `LOAD_V`
+  (operators, default 3), `LOAD_DURATION` (default 60s), `LOAD_TILES` (changed tiles per frame, default 3).
+- It reuses `newHarness` with an httptest TLS server swapped in, plus `connectAgent` and `openViewer`. Each
+  operator watches every device in 25-device sockets (`maxScreenStreams`). CPU, heap and goroutine counts cover
+  the whole process, simulated clients included.
+- Two runs on an M-series Mac at N=80 (V=3): 0.39–0.47 cores, heap peak 21–31 MB, RSS 77–81 MB, about 1700
+  tiles/s in and 5000/s out, 0.5–1.4 % of tiles dropped, tile delay p99 47–111 ms, no disconnects and no SQLite
+  busy errors. The results vary a lot between runs, so compare several runs, not one. Main
+  costs: one TLS write syscall per tile per viewer, and full-frame bursts. All agents get `screen.start` at the same
+  moment, so their 10 s full frames line up and most likely overflow the 512-message viewer queue (inferred
+  from about 20 lag keyframes in 60 s, roughly one per socket per burst; not measured directly).
+
 ## Deferred (with reason)
 - H.264/VP8: needs CGO. JPEG tiles are enough on a LAN.
 - macOS agent: needs CGO and TCC permission prompts; not a target.
