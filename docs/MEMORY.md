@@ -398,7 +398,8 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - **Editing active exams (2026-11-27):** Ready, Running and Finishing exams can still change their **name and
   rules** (mode, apps, websites) via `PATCH /api/exams/{id}` → `UpdateRules`. The new policy is pushed to the
   room at once, and the audit records a `+x -y` diff. Room, files and lock options are fixed after Preparing,
-  because they were already acted on at Ready. Completed exams are read-only.
+  because they were already acted on at Ready. Completed exams are read-only; a resume (completed → running)
+  is the only way back.
   - **Alert center (2026-11-27):** rule warnings show on every console page (`web/src/components/AlertCenter.tsx`
   in the Shell), not only on the exam page. It is seeded from `GET /api/alerts/open` (open alerts of running
   exams) on sign-in and on each live reconnect, then follows `alert.new`/`alert.updated`. Live alert payloads
@@ -418,6 +419,10 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
     warning card itself disappears once its alerts are acknowledged). For anything older, use **Edit rules**.
 - Lifecycle: preparing → ready → running → finishing → completed, plus ready → preparing. Status
   changes are compare-and-set, and **one active exam per room** is enforced.
+  - **Resume (2026-12-12):** completed → running is allowed. It needs a room with no other active exam
+    (same check as Ready), keeps `started_at`, clears `ended_at`, re-pushes the active policy and the
+    Running lock state (unlock) to the room, and audits `EXAM_RUNNING` with detail `resumed; …`. The CSV
+    report covers the whole exam across resumes (audit matched by exam name, alerts by exam id, no time window).
 - Ready pushes the policy (inactive), sends the exam files and optionally locks. Running unlocks
   and activates the policy. Finishing optionally locks. Completed and preparing clear the policy
   and unlock. Each step reuses setLock, transfers and policy push. Devices that connect later get the

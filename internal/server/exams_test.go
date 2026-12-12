@@ -321,6 +321,52 @@ func TestExamReportCSV(t *testing.T) {
 	}
 }
 
+func TestExamReportCoversResumedRuns(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	ctx := context.Background()
+	room, _ := h.srv.Devices.CreateRoom(ctx, "Room R")
+	var e exam.Exam
+	h.do("POST", "/api/exams", map[string]any{"name": "Physics", "room_id": room.ID}, &e)
+	run := func(alert string, steps ...string) {
+		t.Helper()
+		for _, to := range steps {
+			if code := h.do("POST", "/api/exams/"+itoa(e.ID)+"/transition", map[string]string{"to": to}, nil); code != 200 {
+				t.Fatalf("to %s: %d", to, code)
+			}
+			if to == exam.Running {
+				if _, err := h.srv.Exams.AddAlert(ctx, e.ID, "dev-1", "PC-001", protocol.Violation{Kind: "blocked_app", Name: alert}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	run("first.exe", exam.Ready, exam.Running, exam.Finishing, exam.Completed)
+	run("second.exe", exam.Running, exam.Finishing, exam.Completed)
+
+	resp, err := h.c.Get(h.ts.URL + "/api/exams/" + itoa(e.ID) + "/report.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	recs, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(b), "\uFEFF"))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := map[string]int{}
+	for _, r := range recs[1:] {
+		count[r[3]]++
+		if r[3] == "EXAM_RUNNING" && strings.HasPrefix(r[4], "resumed") {
+			count["resumed"]++
+		}
+	}
+	if count["EXAM_RUNNING"] != 2 || count["resumed"] != 1 || count["EXAM_COMPLETED"] != 2 ||
+		count["blocked_app: first.exe"] != 1 || count["blocked_app: second.exe"] != 1 {
+		t.Fatalf("report rows %v: %q", count, recs)
+	}
+}
+
 func TestCSVSafe(t *testing.T) {
 	for in, want := range map[string]string{"=1+1": "'=1+1", "+x": "'+x", "-x": "'-x", "@x": "'@x", "chrome": "chrome", "": ""} {
 		if got := csvSafe(in); got != want {
