@@ -21,6 +21,11 @@ const (
 	maxScreenStreams = 25 // Screen Wall maximum page (PRD §11)
 	remoteIdleLimit  = 10 * time.Minute
 	keyframeEvery    = time.Second // rate limit for viewer-triggered keyframes
+	// viewerQueue holds one full-frame round of a whole Screen Wall page
+	// (25 × 640×480 thumbs = 2000 tiles): a page's agents start, and then
+	// refresh every 10 s, at the same moment. At 512 each round overflowed,
+	// and the lag keyframe it triggered sent another burst.
+	viewerQueue = 2048
 )
 
 // screenState tracks who watches which device and active remote sessions.
@@ -106,7 +111,7 @@ func (s *Server) handleScreenWS(w http.ResponseWriter, r *http.Request) {
 	v := &screenViewer{
 		user: userFrom(r.Context()).Username, profile: profile,
 		streams: map[string]uint16{}, names: map[string]string{},
-		send: make(chan viewerMsg, 512), gone: make(chan struct{}),
+		send: make(chan viewerMsg, viewerQueue), gone: make(chan struct{}),
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()

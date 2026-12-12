@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/icarrr/proctornode/internal/audit"
 	"github.com/icarrr/proctornode/internal/protocol"
+	"github.com/icarrr/proctornode/internal/remote"
 )
 
 type viewer struct {
@@ -219,5 +221,50 @@ func TestScreenViewerSwapEndsCapturing(t *testing.T) {
 	}
 	if last == protocol.ActionScreenStop {
 		t.Fatal("agent left stopped while a viewer is watching")
+	}
+}
+
+// A Screen Wall page refreshes all at once: 25 full thumb frames must fit in
+// a stalled viewer's queue, and once it is full the next tile is dropped for
+// that viewer only, without blocking the agent's read loop or other viewers.
+func TestViewerQueueHoldsPageBurstAndDropsWhenFull(t *testing.T) {
+	s := newHarness(t).srv
+	newViewer := func() *screenViewer {
+		return &screenViewer{streams: map[string]uint16{}, send: make(chan viewerMsg, viewerQueue), gone: make(chan struct{})}
+	}
+	slow, fast := newViewer(), newViewer()
+	var ids []string
+	for i := range maxScreenStreams {
+		id := fmt.Sprintf("dev-%02d", i)
+		ids = append(ids, id)
+		slow.streams[id], fast.streams[id] = uint16(i+1), uint16(i+1)
+		s.screens.subs[id] = map[*screenViewer]bool{slow: true, fast: true}
+	}
+	frame := make([]byte, protocol.FrameHeaderSize+4)
+	perFrame := (remote.Thumb.Width / remote.TileSize) * (remote.Thumb.Width*3/4/remote.TileSize + 1) // 4:3 screen
+	for _, id := range ids {
+		for range perFrame {
+			s.onScreenFrame(id, frame)
+		}
+	}
+	if want := maxScreenStreams * perFrame; len(slow.send) != want || len(fast.send) != want {
+		t.Fatalf("page burst: queued slow=%d fast=%d, want %d each", len(slow.send), len(fast.send), want)
+	}
+
+	for len(slow.send) < cap(slow.send) {
+		slow.send <- viewerMsg{}
+	}
+	for len(fast.send) > 0 {
+		<-fast.send
+	}
+	done := make(chan struct{})
+	go func() { s.onScreenFrame(ids[0], frame); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("onScreenFrame blocked on a full viewer queue")
+	}
+	if len(fast.send) != 1 {
+		t.Fatalf("fast viewer got %d tiles while the slow one was full, want 1", len(fast.send))
 	}
 }
