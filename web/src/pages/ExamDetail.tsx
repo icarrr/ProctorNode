@@ -49,7 +49,13 @@ const NEXT: Partial<Record<ExamStatus, Step[]>> = {
   ],
   finishing: [{ to: 'completed', label: 'Complete', describe: () => 'Remove the policy and unlock every computer.' }],
   completed: [
-    { to: 'running', label: 'Resume exam', describe: () => 'Reopen the exam: push the policy to the room and restart application monitoring.' },
+    {
+      to: 'running',
+      label: 'Resume exam',
+      describe: (_e, room) =>
+        `Push the application policy back to every computer in ${room} and restart monitoring. ` +
+        'The original start time is kept. Resume is refused if another exam is active in this room.',
+    },
   ],
 }
 
