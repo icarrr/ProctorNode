@@ -48,6 +48,9 @@ const NEXT: Partial<Record<ExamStatus, Step[]>> = {
     },
   ],
   finishing: [{ to: 'completed', label: 'Complete', describe: () => 'Remove the policy and unlock every computer.' }],
+  completed: [
+    { to: 'running', label: 'Resume exam', describe: () => 'Reopen the exam: push the policy to the room and restart application monitoring.' },
+  ],
 }
 
 export function ExamDetail({ id }: { id: number }) {

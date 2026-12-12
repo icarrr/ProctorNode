@@ -105,7 +105,9 @@ func (h *harness) connectAgentHello(t *testing.T, machineID string, hello protoc
 		t.Fatal(err)
 	}
 	if approve {
-		if _, err := h.srv.Devices.Update(ctx, id, machineID, nil, true); err != nil {
+		// Keep the name and room of a device that registers again (Register keeps them too).
+		d, _ := h.srv.Devices.Get(ctx, id)
+		if _, err := h.srv.Devices.Update(ctx, id, d.Name, d.RoomID, true); err != nil {
 			t.Fatal(err)
 		}
 	}

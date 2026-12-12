@@ -79,6 +79,21 @@ func TestLifecycle(t *testing.T) {
 	if _, ok, _ := s.ActiveInRoom(ctx, room); ok {
 		t.Fatal("completed exam still active")
 	}
+
+	// Resume keeps the start time and clears the end.
+	started := *e.StartedAt
+	e, err = s.Transition(ctx, e.ID, Completed, Running)
+	if err != nil || e.EndedAt != nil || *e.StartedAt != started {
+		t.Fatalf("resumed: %+v %v", e, err)
+	}
+	if active, ok, _ := s.ActiveInRoom(ctx, room); !ok || active.ID != e.ID {
+		t.Fatal("resumed exam should be active again")
+	}
+	s.Transition(ctx, e.ID, Running, Finishing)
+	e, _ = s.Transition(ctx, e.ID, Finishing, Completed)
+	if e.EndedAt == nil {
+		t.Fatal("completed again without ended_at")
+	}
 	if _, err := s.Delete(ctx, e.ID); err != nil {
 		t.Fatal(err)
 	}

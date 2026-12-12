@@ -25,12 +25,13 @@ const (
 )
 
 // next lists the allowed transitions. Ready can go back to Preparing to fix
-// settings; everything else moves forward only.
+// settings and Completed can be resumed; everything else moves forward only.
 var next = map[string][]string{
 	Preparing: {Ready},
 	Ready:     {Running, Preparing},
 	Running:   {Finishing},
 	Finishing: {Completed},
+	Completed: {Running},
 }
 
 var (
@@ -431,7 +432,8 @@ func (s *Store) Transition(ctx context.Context, id int64, from, to string) (Exam
 	args := []any{to}
 	switch to {
 	case Running:
-		q += ", started_at = ?"
+		// A resumed exam keeps its original start time and is no longer ended.
+		q += ", started_at = COALESCE(started_at, ?), ended_at = NULL"
 		args = append(args, now)
 	case Completed:
 		q += ", ended_at = ?"

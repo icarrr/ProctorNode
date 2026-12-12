@@ -142,6 +142,33 @@ func TestExamLifecycleEndToEnd(t *testing.T) {
 	pc2 := h.connectAgent(t, "pc-2", caps, true, reply)
 	pc2.all(t, lockIs(false), policyIs(0, false))
 
+	// Resume is refused while another exam holds the room, then reactivates the policy.
+	h.do("POST", "/api/exams/"+itoa(other.ID)+"/transition", map[string]string{"to": "ready"}, nil)
+	if code := h.do("POST", "/api/exams/"+itoa(e.ID)+"/transition", map[string]string{"to": "running"}, nil); code != http.StatusConflict {
+		t.Fatalf("resume over an active exam: %d", code)
+	}
+	h.do("POST", "/api/exams/"+itoa(other.ID)+"/transition", map[string]string{"to": "preparing"}, nil)
+	startedAt := *e.StartedAt
+	if notes := transition(exam.Running); notes[0] != "resumed" || e.EndedAt != nil || *e.StartedAt != startedAt {
+		t.Fatalf("resume: %v %+v", notes, e)
+	}
+	for _, pc := range []*fakeAgent{pc1, pc2} {
+		pc.all(t, lockIs(false), policyIs(e.ID, true))
+	}
+	resumedAudit := false
+	runs, _ := h.srv.Audit.List(ctx, audit.Filter{Action: "EXAM_RUNNING"})
+	for _, en := range runs {
+		resumedAudit = resumedAudit || strings.HasPrefix(en.Detail, "resumed")
+	}
+	if len(runs) != 2 || !resumedAudit {
+		t.Fatalf("EXAM_RUNNING audit: %+v", runs)
+	}
+	// A device joining after the resume gets the room's active policy and stays unlocked.
+	pc3ID, _, _ := h.srv.Devices.Register(ctx, device.Registration{MachineID: "pc-3", Hostname: "pc-3"})
+	h.srv.Devices.Update(ctx, pc3ID, "PC-003", &room.ID, true)
+	pc3 := h.connectAgent(t, "pc-3", caps, true, reply)
+	pc3.all(t, lockIs(false), policyIs(e.ID, true))
+
 	for _, a := range []string{"EXAM_CREATED", "EXAM_READY", "EXAM_RUNNING", "EXAM_FINISHING", "EXAM_COMPLETED", audit.ActionAlertAck} {
 		if list, _ := h.srv.Audit.List(ctx, audit.Filter{Action: a}); len(list) == 0 {
 			t.Errorf("audit missing %s", a)

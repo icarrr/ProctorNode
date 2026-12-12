@@ -310,7 +310,8 @@ func (s *Server) handleExamTransition(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, fmt.Sprintf("cannot go from %s to %s", e.Status, req.To))
 		return
 	}
-	if req.To == exam.Ready {
+	resumed := e.Status == exam.Completed && req.To == exam.Running
+	if req.To == exam.Ready || resumed {
 		if e.RoomID == nil {
 			writeError(w, http.StatusConflict, "choose a room before getting ready")
 			return
@@ -328,6 +329,9 @@ func (s *Server) handleExamTransition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notes := s.applyExamState(ctx, e, user)
+	if resumed {
+		notes = append([]string{"resumed"}, notes...)
+	}
 	s.Audit.Record(ctx, user, audit.ExamAction(req.To), e.Name, strings.Join(notes, "; "), "")
 	s.browsers.broadcast("exams.changed", nil)
 	writeJSON(w, http.StatusOK, map[string]any{"exam": e, "notes": notes})
