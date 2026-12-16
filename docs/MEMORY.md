@@ -515,6 +515,7 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - Lock does not block Ctrl+Alt+Del or a TTY switch. It's a deterrent by design.
 
 ## Promo video (2026-11-28)
+- **Moved 2026-12-16**: video production is centralised in Postly (`npm run video:new -- --project <name>`); this repo no longer has `video/`. The old folder (renders, snapshots) is kept at `Postly/video/out/<repo>/legacy-video/` and in git history. This section is history.
 - **`video/`** is a Remotion 4 project (cartoon-story-video template): `npm run render` writes `out/story.mp4`
   (1920×1080) and `out/story-vertical.mp4` (1080×1920). Bubbles are in Bahasa Indonesia; the real site stays English.
 - It shows the real `site/public` page: `scripts/sync.sh` runs `site/build.sh`, copies the page into `public/site/`
