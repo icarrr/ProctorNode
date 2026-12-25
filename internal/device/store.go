@@ -49,6 +49,7 @@ type Device struct {
 	LockDesired  bool                  `json:"lock_desired"`
 	LockMessage  string                `json:"lock_message"`
 	KeepAwake    bool                  `json:"keep_awake"` // desired: hold off sleep and dimming
+	StopCode     string                `json:"stop_code"`  // operators only: `proctornode-agent stop|uninstall` asks for it
 
 	// Live fields (not stored).
 	Online      bool                `json:"online"`
@@ -88,13 +89,13 @@ type Store struct {
 func NewStore(db *sql.DB) *Store { return &Store{DB: db, Now: time.Now} }
 
 const deviceCols = `id, name, hostname, os, os_version, arch, agent_type, agent_version, ip,
-	capabilities, approved, room_id, last_seen, created_at, lock_desired, lock_message, keep_awake, agent_sha256`
+	capabilities, approved, room_id, last_seen, created_at, lock_desired, lock_message, keep_awake, agent_sha256, stop_code`
 
 func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 	var d Device
 	var caps string
 	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.OS, &d.OSVersion, &d.Arch, &d.AgentType,
-		&d.AgentVersion, &d.IP, &caps, &d.Approved, &d.RoomID, &d.LastSeen, &d.CreatedAt, &d.LockDesired, &d.LockMessage, &d.KeepAwake, &d.AgentSHA256)
+		&d.AgentVersion, &d.IP, &caps, &d.Approved, &d.RoomID, &d.LastSeen, &d.CreatedAt, &d.LockDesired, &d.LockMessage, &d.KeepAwake, &d.AgentSHA256, &d.StopCode)
 	if err != nil {
 		return d, err
 	}
@@ -149,8 +150,8 @@ func (s *Store) Register(ctx context.Context, r Registration) (id, token string,
 			name = id
 		}
 		_, err = s.DB.ExecContext(ctx, `
-			INSERT INTO devices(id, machine_id, token_hash, name, hostname, os, os_version, arch, agent_type, ip, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			INSERT INTO devices(id, machine_id, token_hash, name, hostname, os, os_version, arch, agent_type, ip, created_at, stop_code)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, hex(randomblob(4)))`,
 			id, r.MachineID, auth.HashToken(token), name, r.Hostname, r.OS, r.OSVersion, r.Arch, r.AgentType, r.IP, now)
 	case err == nil:
 		_, err = s.DB.ExecContext(ctx, `

@@ -63,7 +63,7 @@ func (s *Server) handleLanding(w http.ResponseWriter, r *http.Request) {
 
 	d := landingData{Version: s.Info.Version, Fingerprint: s.Info.Fingerprint}
 	if s.ExtensionFS != nil {
-		d.Chromebook = s.Info.chromebookURL()
+		d.Chromebook = s.info().chromebookURL()
 	}
 	// Commands point at the address this visitor used, which is the one
 	// that is reachable from their network.

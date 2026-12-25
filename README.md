@@ -51,7 +51,7 @@ The basic workflow:
   - a room;
   - an application policy, as a block-list or an allow-list (an allow-list judges only the
     student's own processes);
-  - website rules for Chromebooks;
+  - website rules for Chromebooks, the browser extension, and Chrome/Edge on Windows PCs;
   - files to hand out;
   - lock rules.
 
@@ -70,6 +70,15 @@ Linux for PCs that can't take the native agent. There it watches and blocks only
 | Restart / shut down | ✓ | ✓ (agent running as root) | ✓ | ✗ |
 | Lock | ✓ overlay + keyboard hook | ✓ overlay + X grabs | ✗ | weak (fullscreen window) |
 | Screen view / remote control | ✓ | ✓ | ✗ | ✗ |
+| Website rules during an exam | ✓ Chrome and Edge | ✗ | ✗ | ✓ |
+
+On Windows the agent sets Chrome's and Edge's own `URLBlocklist`/`URLAllowlist` policies while an exam runs
+(incognito included) and removes them when it finishes or the agent stops. Policies your school already set
+are kept. Firefox and other browsers are not blocked: in an allow-list exam, leave them out of the apps so they
+raise an alert. An attempt to open a blocked site raises an alert while its "blocked" page is the active tab.
+Rule changes reach an open Chrome 142 or newer within seconds; older versions follow after a restart of the browser
+or about 15 minutes. Tabs already open are blocked on their next page load. `*.example.com` also covers
+`example.com`; wildcards elsewhere in a name are ignored there. Check `chrome://policy` if a rule seems missing.
 
 Lock is a deterrent, not a security boundary: Ctrl+Alt+Del and switching to a text console
 cannot be blocked.
@@ -138,8 +147,9 @@ Some things haven't been verified yet:
 This runs a console and an agent side by side on one machine.
 
 ```bash
-# 1. Build the web UI and both binaries into bin/
-make web build
+# 1. Build everything into bin/: web UI, console, and the agents for every platform.
+#    The first time it also downloads the Windows 7 toolchain into .cache/.
+make
 
 # 2. Start the console (terminal 1). It prints the URLs, the certificate
 #    fingerprint and, the first time, the admin password.
@@ -174,7 +184,7 @@ over plain HTTP on `127.0.0.1` only, so there is no certificate warning.
 
 ```bash
 make desktop       # dist/desktop/ProctorNode-<os>-<arch>(.app|.exe) for this machine
-make run-desktop   # build and open it (data in ~/.proctornode; stop `make run` first, same port)
+make run-desktop   # open it (needs `make build desktop` first; data in ~/.proctornode; stop `make run`, same port)
 ```
 
 It is the only CGO build: it needs Xcode Command Line Tools on macOS, MinGW gcc on Windows, and
@@ -185,8 +195,9 @@ macOS open it the first time with right-click → Open. The app icon comes from 
 commit `cmd/desktop/icon/`. Releases build it on each OS in CI and put it
 in the matching download bundle.
 
-To try the one-line setup from **Settings → Add devices** locally, run `make dist` first and start
-the console with `--agents-dir dist`, so it has agent binaries to serve.
+`make` builds every agent, Windows 7 / 8.1 included, so the one-line setup from **Settings → Add devices** works
+locally. The `run` targets never build: run `make` again after changing code. If the Windows 7 toolchain has no build
+for your machine, skip those agents with `make LEGACY_ARCHS=`.
 
 On macOS the agent supports monitoring, processes and file transfer only. Lock, screen
 view and remote control need a Windows or Linux (Xorg) client.
@@ -263,7 +274,8 @@ add `--data-dir DIR` if the console uses one.
 **If the console PC's IP changes** (DHCP), agents find it again on their own and keep their approval.
 PCs listen for the console's UDP beacon. Chromebooks and browser agents scan the old address's /24
 for a console with the same certificate fingerprint. Both start after 3 failed connects, so it takes
-about a minute. To avoid the problem altogether, give the console PC a DHCP reservation or a
+about a minute. Settings → Add devices always shows the current address, so copy the setup line again
+after a change. To avoid the problem altogether, give the console PC a DHCP reservation or a
 static IP.
 
 ### Updating agents
@@ -354,13 +366,25 @@ Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect to HTTPS, plus Chromebook se
 - **Agents:** paste the setup line from **Settings → Add devices** (see [Enrolling clients](#enrolling-clients)),
   or run `proctornode-agent install …` by hand. It registers a Windows service or
   a systemd unit. Other commands: `uninstall`, `start`, `stop`, `status`, and `run` (foreground).
+- **Stop or remove an agent:** paste a line from **Settings → Stop or remove an agent** on the client, or from
+  the console's public page (`/#stop`, no sign-in). It asks for the **stop code** on that device's page in the console;
+  each device has its own. Unlock the PC first if it is locked. On Windows (PowerShell as Administrator) the remove line is:
+
+  ```powershell
+  & "$env:ProgramFiles\ProctorNode\proctornode-agent.exe" uninstall; if($?){Start-Sleep 2; Remove-Item -Recurse -Force "$env:ProgramFiles\ProctorNode","$env:ProgramData\ProctorNode"}
+  ```
+
+  Then **Remove** the device in the console. Untick **Also block this machine** if you will install it again.
+  To only pause it until the next reboot, run the same `.exe` with `stop` (`start` resumes).
+
+  The code protects the agent's own commands. Anyone with administrator rights can still stop the service through
+  Windows or systemd, so give students standard accounts. A stopped agent shows as offline in the console.
 - **Chromebooks:** see [`extension/README.md`](extension/README.md).
 - **Release builds:** `make dist` writes the binaries to `dist/`:
   - console for Windows, Linux and macOS (amd64 and arm64);
   - agent for Windows and Linux (amd64 and arm64);
-  - with `GO_WIN7=$(scripts/go-win7.sh)`, also the Windows 7/8.1 agent (`windows7-amd64`, `windows7-386`).
-    The script fetches the pinned, checksum-verified XTLS/go-win7 toolchain into `.cache/`. The release
-    workflow always builds these agents;
+  - agent for Windows 7/8.1 (`windows7-amd64`, `windows7-386`), built with the pinned, checksum-verified
+    XTLS/go-win7 toolchain, which `scripts/go-win7.sh` fetches into `.cache/`;
   - the extension as `proctornode-chromeos-agent.zip`;
   - `SHA256SUMS`.
 - **Download bundles:** `make dist bundles` packs one download per console platform into
@@ -419,12 +443,13 @@ Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect to HTTPS, plus Chromebook se
 
 ```bash
 make web        # build the UI into web/dist (embedded into the console)
-make build      # bin/proctornode-console and bin/proctornode-agent for this machine
+make            # everything into bin/: UI, console, and all agents (same as `make build`)
+make agents     # only the Windows (7 included) and Linux agents
 make test       # Go tests and the ChromeOS extension tests
 make vet        # go vet for this OS and every agent target
-make run        # console with data in .dev/console
+make run        # start the built console, data in .dev/console (does not build)
 make desktop    # native-window console app for this machine (CGO; see "Desktop app")
-make run-desktop  # desktop app, data in ~/.proctornode
+make run-desktop  # open the built desktop app, data in ~/.proctornode (does not build)
 make dist       # release binaries, extension zip and SHA256SUMS in dist/
 make clean      # remove bin/, dist/ and the built UI
 ```
@@ -484,7 +509,7 @@ deployments/               systemd unit and Windows install script
 | Login fails with the right password | After 5 failed attempts, your IP address is refused for 5 minutes; restarting the console clears this. If the password was changed, `initial-admin-password.txt` has been deleted: reset with `proctornode-console user passwd admin`. |
 | Device stays "Pending" | New devices need approval: **Dashboard → New devices waiting for approval → Approve**. |
 | Setup line: `curl: (90) … public key does not match pinned public key` | The console's certificate is not the one the line was made for, for example because `certificates/` was recreated. Copy a fresh line from Settings → Add devices. |
-| Setup script: "the console has no linux-amd64 agent binary" (or another platform) | Put the `proctornode-agent-<os>-<arch>` files from `make dist` next to the console executable, or start it with `--agents-dir`. Settings → Add devices warns when binaries are missing. |
+| Setup script: "the console has no linux-amd64 agent binary" (or another platform) | Put the `proctornode-agent-<os>-<arch>` files from `make dist` next to the console executable, or start it with `--agents-dir`. For a console run from `bin/`, `make agents` builds them there. Settings → Add devices warns when binaries are missing. |
 | Windows setup line fails with a trust or SSL error | It ran in PowerShell 7, which ignores the certificate check in the line. Use **Windows PowerShell** (5.1) as Administrator. |
 | Agent log: "console certificate does not match the pinned fingerprint" | The `--fingerprint` given at install doesn't match the console's certificate, for example because the console's `certificates/` directory was recreated. Re-run `install` with the fingerprint the console prints. |
 | Lock shows "Lock pending" with a Wayland note | Lock, screen view and remote control need an Xorg session on Linux. Choose "Ubuntu on Xorg" at the login screen. |

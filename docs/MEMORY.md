@@ -23,6 +23,8 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   cleans old assets.
 - Migrations: embedded `internal/database/migrations/NNNN_*.sql`, tracked with `PRAGMA user_version`.
   To add one, create the next number. There is no down-migration.
+- **`make` builds everything, the `run` targets build nothing (2026-12-25, user's choice).** Windows 7 agents used to be
+  opt-in through `GO_WIN7` and were skipped unnoticed. The desktop app stays apart (`make desktop`): it needs CGO.
 - Build: Makefile only; no GoReleaser. Releases are made with `make dist bundles` from `release.yml` (see Public website).
 
 ## Desktop app (2026-11-29)
@@ -341,7 +343,7 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   supported (upgrade to 8.1); the console itself still needs Windows 10+.
 - **Why a separate build:** official Go ≥ 1.21 binaries don't start on NT 6.x. The `windows7-amd64` and
   `windows7-386` agents are built with **XTLS/go-win7** `patched-1.27.4`, pinned by SHA-256 per host in
-  `scripts/go-win7.sh`. `make dist GO_WIN7=…` builds them, and the release workflow requires them. To bump the
+  `scripts/go-win7.sh`. `make` and `make dist` always build them and fail if they can't. To bump the
   version: review the fork's diff first, then update VERSION and every SUM together.
   - Fork baseline: Win7 SP1 + KB3125574 (or updates to April 2016) + KB4474419 + KB4490628; 8.1 + KB2919355.
 - **Platform choice:** `agentPlatform` sends Windows devices whose `os_version` is NT 6.0–6.3 to `windows7-<arch>`
@@ -432,6 +434,31 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   reports **new** violations only, and again if an app is closed and reopened. **Alerts only, never
   kill.** On ChromeOS the rules are URL host globs over open tabs, and since 0.2.0 they are also
   **blocked** while the exam runs. Blocking a page is low-risk, unlike killing a process, which could lose work.
+- **Website rules on native Windows (2026-12-25):** the user chose Chrome/Edge machine policies over "extension
+  only" and "alerts only". `policy.WebFilters` converts the host globs; `platform.WebPolicy` writes them to HKLM
+  `URLBlocklist`/`URLAllowlist` under value names from 900001, so the school's own entries (1, 2, …) stay.
+  - Filters outlive the process, so they are cleared when the policy clears, the agent stops, the console rejects
+    the device, and on `uninstall`; they are re-applied at agent start.
+  - **Open browsers reload through `--refresh-platform-policy`** (Chromium 142+), run by the session helper as the
+    logged-in user for each open Chrome/Edge. On a real Windows 11 PC neither `RefreshPolicyEx` nor `gpupdate /force`
+    had any effect, and this switch did, in Chrome. **Edge is not verified.** Older browsers (Chrome 109 on Windows 7)
+    follow on restart or after about 15 minutes; force-closing them was rejected, as it could lose answers.
+  - On stop the order matters: clear the rules, refresh, then end the helper, or sites stay blocked.
+  - **Attempt alerts:** Chromium titles its blocked page with just the host, so while an exam runs the session helper
+    reads Chrome/Edge window titles once a second (`policy.BlockedPageHost`) and the service judges the host
+    (`policy.EvaluateSites`). Only hosts leave the helper, and only during an exam. Chosen over UI Automation of the
+    address bar, which also sees half-typed text. Known gap: only the active tab, and only if it stays about a second.
+    Seen working on a real Windows 11 PC.
+  - Limits: open tabs stay until the next load, Firefox and Linux are not covered.
+- **Stop code (2026-12-25):** the user wanted stop/remove lines on the public page that non-operators can't use. Each
+  device has a random code (`devices.stop_code`, operators only); the agent gets its SHA-256 in `Welcome` and checks it
+  offline, so it works while the console is down. Typed at a prompt, not part of the line, so the line is the same for all.
+  - It can't stop an administrator (`Stop-Service`); the answer to that is standard accounts for students.
+  - Installers replace an old agent through the OS service manager, because `uninstall` now asks for the code.
+  - The hash is dropped when the console rejects the device, but **not** when `--server` or `--fingerprint` changes:
+    otherwise `install --server x` would be a way around the code. The new console's code replaces it.
+- The exam policy is also pushed on **approve and room change**, not only on connect. Before 2026-12-25 a PC
+  approved after connecting got no rules at all.
 - Readiness = online and helper running (ChromeOS exempt) and |clock skew| ≤ 5 s and policy confirmed
   and exam files done.
 
@@ -486,6 +513,8 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   - Hostnames are not scanned.
 - **Limit:** over plain HTTP, a LAN host could fake the identity reply and receive one device's token. This
   is the same exposure plain-HTTP enrollment already has.
+- **Setup lines** use the console's addresses at request time (`Server.LiveURLs`), not those at startup, so
+  they follow an IP change without a restart. They still contain an IP: a new PC needs one for its first download.
 - **Advice to operators:** a DHCP reservation for the console PC (README).
 
 ## Load harness (2026-12-12)

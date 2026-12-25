@@ -43,7 +43,10 @@ type Server struct {
 	// /install/chromebook.zip. Nil disables Chromebook setup.
 	ExtensionFS fs.FS
 	Info        Info // shown in the UI so operators can verify agents' pinned cert
-	Log         *slog.Logger
+	// LiveURLs lists the console's addresses right now, since its IP can change
+	// (DHCP) while it runs. Nil keeps Info.URLs.
+	LiveURLs func() []string
+	Log      *slog.Logger
 	// OnCredentialsChanged (optional) runs after any operator password change,
 	// reset or rename (the console drops its first-run password file then).
 	OnCredentialsChanged func()
@@ -81,6 +84,15 @@ type Info struct {
 	LocalURL string `json:"-"`
 	// Setup holds the one-line install commands for clients; filled per request.
 	Setup *SetupCommands `json:"setup,omitempty"`
+}
+
+// info returns Info with the console's current addresses.
+func (s *Server) info() Info {
+	i := s.Info
+	if s.LiveURLs != nil {
+		i.URLs = s.LiveURLs()
+	}
+	return i
 }
 
 // New builds a Server and hooks registry changes to browser pushes.

@@ -126,6 +126,14 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
             <dd>
               {d.agent_type} {d.agent_version} <UpdateBadge device={d} />
             </dd>
+            {d.agent_type === 'native' && (
+              <>
+                <dt>Stop code</dt>
+                <dd class="mono" title="Type this on the PC when stopping or removing its agent">
+                  {d.stop_code.slice(0, 4)}-{d.stop_code.slice(4)}
+                </dd>
+              </>
+            )}
             <dt>Registered</dt>
             <dd>{formatTime(d.created_at)}</dd>
             <dt>Device ID</dt>
@@ -168,7 +176,8 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
           message={
             <>
               The device's credentials are revoked and it disappears from the console. Without blocking, its agent
-              registers again as a new device waiting for approval.
+              registers again as a new device waiting for approval. This does not uninstall the agent: for that, use the
+              line in Settings → Stop or remove an agent.
               <label class="radio" style={{ marginTop: ".75rem" }}>
                 <input type="checkbox" checked={blockOnRemove} onChange={(e) => setBlockOnRemove(e.currentTarget.checked)} />{' '}
                 Also block this machine (unblock later in Settings)

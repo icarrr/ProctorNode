@@ -78,7 +78,7 @@ type Policy struct {
 	Active bool     `json:"active"`
 	Mode   string   `json:"mode"`
 	Apps   []string `json:"apps"`           // process name globs, case-insensitive; "chrome" also matches "chrome.exe"
-	URLs   []string `json:"urls,omitempty"` // host globs for ChromeOS tabs
+	URLs   []string `json:"urls,omitempty"` // website host globs (browser agents, and Chrome/Edge on Windows)
 }
 
 // Violation is one rule breach reported by an agent.
@@ -345,7 +345,8 @@ type Telemetry struct {
 type Welcome struct {
 	DeviceName        string `json:"device_name"`
 	Approved          bool   `json:"approved"`
-	HeartbeatInterval int    `json:"heartbeat_interval"` // seconds
+	HeartbeatInterval int    `json:"heartbeat_interval"`  // seconds
+	StopHash          string `json:"stop_hash,omitempty"` // SHA-256 of the code that stopping the agent takes
 }
 
 // ErrorPayload carries a machine-readable code and a human message.

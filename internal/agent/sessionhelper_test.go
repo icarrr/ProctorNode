@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -22,7 +23,16 @@ type fakeDesktop struct {
 	banner  string
 	locked  bool
 	closeCh chan struct{}
+	titles  []string
 }
+
+func (d *fakeDesktop) BrowserTitles() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.titles
+}
+
+func (d *fakeDesktop) setTitles(t ...string) { d.mu.Lock(); d.titles = t; d.mu.Unlock() }
 
 func (d *fakeDesktop) Caps() helperipc.Caps {
 	return helperipc.Caps{Lock: true, Screen: true, Input: true}
@@ -238,4 +248,31 @@ func TestHelperMessageBannerRestoresRemoteText(t *testing.T) {
 	h.toHelper.JSON(helperipc.TNotify, protocol.NotifyParams{Text: "Save your work"})
 	bannerIs("Save your work")
 	bannerIs("Remote assistance active · Operator: admin") // remote text comes back
+}
+
+func TestHelperReportsBlockedSitesOnlyWhileWatching(t *testing.T) {
+	d := &fakeDesktop{}
+	d.setTitles("www.google.com - Google Chrome", "www.google.com - Microsoft Edge", "Kuis - Google Chrome")
+	h := startHelper(t, d)
+	h.expect(t, "hello", isType(helperipc.THello))
+	sites := func(want ...string) {
+		t.Helper()
+		var s helperipc.Sites
+		h.expect(t, "sites", isType(helperipc.TSites)).Decode(&s)
+		if !slices.Equal(s.Hosts, want) {
+			t.Fatalf("sites = %q, want %q", s.Hosts, want)
+		}
+	}
+	h.toHelper.JSON(helperipc.TWatchSites, helperipc.WatchSites{On: true})
+	sites("www.google.com")
+	d.setTitles("Kuis - Google Chrome")
+	sites()
+	h.toHelper.JSON(helperipc.TWatchSites, helperipc.WatchSites{On: false})
+	time.Sleep(100 * time.Millisecond)
+	d.setTitles("www.google.com - Google Chrome")
+	select {
+	case f := <-h.frames:
+		t.Fatalf("reported %s while not watching", f.Type)
+	case <-time.After(1500 * time.Millisecond):
+	}
 }

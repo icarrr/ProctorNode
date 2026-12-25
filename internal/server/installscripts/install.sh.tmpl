@@ -41,8 +41,12 @@ echo "Downloading the ProctorNode agent (linux-$ARCH) from $SERVER ..."
 fetch -o "$TMP" "$SERVER/install/agent/linux-$ARCH" || fail "download failed"
 echo "$SHA256  $TMP" | sha256sum -c - >/dev/null 2>&1 || fail "checksum mismatch: download corrupted or tampered with"
 
-if [ -x "$BIN" ]; then
-	"$BIN" uninstall >/dev/null 2>&1 || true
+# Replace an older agent. Its own command to remove itself asks for a stop code.
+UNIT=/etc/systemd/system/proctornode-agent.service
+if [ -e "$UNIT" ]; then
+	systemctl disable --now proctornode-agent.service >/dev/null 2>&1 || true
+	rm -f "$UNIT"
+	systemctl daemon-reload >/dev/null 2>&1 || true
 fi
 install -m 0755 "$TMP" "$BIN"
 

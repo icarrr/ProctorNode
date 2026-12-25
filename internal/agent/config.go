@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
+	"github.com/icarrr/proctornode/internal/auth"
 	"github.com/icarrr/proctornode/internal/protocol"
 )
 
@@ -20,6 +22,10 @@ type State struct {
 	Fingerprint string `json:"fingerprint,omitempty"` // pinned console certificate
 	DeviceID    string `json:"device_id,omitempty"`
 	DeviceToken string `json:"device_token,omitempty"`
+
+	// SHA-256 of the device's stop code, kept so it also works while the
+	// console is down. Empty: the console never sent one, so none is asked.
+	StopHash string `json:"stop_hash,omitempty"`
 
 	// Desired lock state, kept so a reboot or helper restart stays locked.
 	Locked      bool   `json:"locked,omitempty"`
@@ -86,4 +92,11 @@ func (s *Store) Update(fn func(*State)) (State, error) {
 	}
 	fn(&st)
 	return st, s.Save(st)
+}
+
+// StopAllowed reports whether code, typed with any case, spaces or dashes, may
+// stop this agent.
+func (s State) StopAllowed(code string) bool {
+	code = strings.ToUpper(strings.NewReplacer("-", "", " ", "", "\r", "", "\n", "").Replace(code))
+	return s.StopHash == "" || auth.TokenMatches(code, s.StopHash)
 }

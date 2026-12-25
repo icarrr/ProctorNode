@@ -91,6 +91,7 @@ func (h *agentHub) sendWelcome(ctx context.Context, d device.Device) {
 		DeviceName:        d.Name,
 		Approved:          d.Approved,
 		HeartbeatInterval: int(HeartbeatInterval.Seconds()),
+		StopHash:          auth.HashToken(d.StopCode),
 	})
 }
 

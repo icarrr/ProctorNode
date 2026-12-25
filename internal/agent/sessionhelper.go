@@ -5,12 +5,14 @@ import (
 	"image"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/icarrr/proctornode/internal/helperipc"
 	"github.com/icarrr/proctornode/internal/platform"
+	"github.com/icarrr/proctornode/internal/policy"
 	"github.com/icarrr/proctornode/internal/protocol"
 	"github.com/icarrr/proctornode/internal/remote"
 )
@@ -29,6 +31,8 @@ func RunSessionHelper(in io.Reader, out io.Writer, d platform.Desktop, user stri
 	defer st.stop()
 	bn := &banner{d: d}
 	defer bn.stop() // before Close: no timer may touch a closed desktop
+	stopSites := func() {}
+	defer func() { stopSites() }()
 
 	if err := w.JSON(helperipc.THello, helperipc.Hello{Caps: d.Caps(), User: user, PID: os.Getpid()}); err != nil {
 		return err
@@ -91,6 +95,26 @@ func RunSessionHelper(in io.Reader, out io.Writer, d platform.Desktop, user stri
 				}
 			}
 
+		case helperipc.TWatchSites:
+			var p helperipc.WatchSites
+			if f.Decode(&p) != nil {
+				continue
+			}
+			stopSites()
+			stopSites = func() {}
+			if tr, ok := d.(platform.TitleReader); ok && p.On {
+				quit := make(chan struct{})
+				stopSites = func() { close(quit) }
+				go watchSites(tr, w, quit)
+			}
+
+		case helperipc.TRefreshSites:
+			if pr, ok := d.(platform.PolicyRefresher); ok {
+				if err := pr.RefreshBrowserPolicies(); err != nil {
+					w.JSON(helperipc.TLog, helperipc.LogLine{Level: "warn", Msg: "reload browser policies: " + err.Error()})
+				}
+			}
+
 		case helperipc.TKeepAwake:
 			var p protocol.KeepAwakeParams
 			if f.Decode(&p) == nil {
@@ -103,6 +127,29 @@ func RunSessionHelper(in io.Reader, out io.Writer, d platform.Desktop, user stri
 
 		default:
 			w.JSON(helperipc.TLog, helperipc.LogLine{Level: "debug", Msg: "unhandled message " + f.Type})
+		}
+	}
+}
+
+// watchSites reports the hosts of blocked pages in open browser windows, once
+// at the start and then on every change.
+func watchSites(tr platform.TitleReader, w *helperipc.Writer, quit chan struct{}) {
+	var last []string
+	for first := true; ; first = false {
+		var hosts []string
+		for _, t := range tr.BrowserTitles() {
+			if h := policy.BlockedPageHost(t); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+		slices.Sort(hosts)
+		hosts = slices.Compact(hosts)
+		if first || !slices.Equal(hosts, last) {
+			w.JSON(helperipc.TSites, helperipc.Sites{Hosts: hosts})
+			last = hosts
+		}
+		if wait(quit, time.Second) {
+			return
 		}
 	}
 }

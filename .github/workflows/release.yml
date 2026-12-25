@@ -67,18 +67,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Fetch the Windows 7/8.1 toolchain
-        # Pinned, checksum-verified XTLS/go-win7; a failure here fails the release
-        # instead of silently shipping without the windows7 agents.
-        run: echo "GO_WIN7=$(scripts/go-win7.sh)" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           path: desktop-artifacts
           pattern: desktop-*
       - name: Build binaries and bundles
         run: |
-          test -x "$GO_WIN7"
-          make dist VERSION=${GITHUB_REF_NAME} GO_WIN7="$GO_WIN7"
+          make dist VERSION=${GITHUB_REF_NAME}
           for t in desktop-artifacts/*/*.tar; do tar -xf "$t" -C dist; done
           make bundles VERSION=${GITHUB_REF_NAME}
       - name: Upload to Vercel Blob

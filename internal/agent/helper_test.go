@@ -54,6 +54,12 @@ func (d *recordingDesktop) SetAwake(on bool) error {
 	return os.WriteFile(d.path+".awake", []byte(strconv.FormatBool(on)), 0o644)
 }
 
+// RefreshBrowserPolicies records the website rules in force when it is called.
+func (d *recordingDesktop) RefreshBrowserPolicies() error {
+	b, _ := os.ReadFile(d.path + ".web")
+	return appendLine(d.path+".refresh", string(b))
+}
+
 func appendLine(path, line string) error {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {

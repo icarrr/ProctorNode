@@ -37,6 +37,13 @@ func TestRegisterAuthenticateApprove(t *testing.T) {
 	if d.Approved || d.Name != "PC-023" {
 		t.Fatalf("new device: %+v", d)
 	}
+	other, _, err := s.Register(ctx, Registration{MachineID: "m2", Hostname: "PC-024"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := s.Get(ctx, other); len(d.StopCode) != 8 || o.StopCode == d.StopCode {
+		t.Fatalf("stop codes %q and %q, want two different 8-character codes", d.StopCode, o.StopCode)
+	}
 	if _, err := s.Authenticate(ctx, id, "wrong"); err == nil {
 		t.Fatal("wrong token accepted")
 	}

@@ -176,6 +176,33 @@ func TestExamLifecycleEndToEnd(t *testing.T) {
 	}
 }
 
+// A PC that is already connected gets the room's rules when it is approved into
+// the room, and loses them when it is moved out.
+func TestApproveAndMovePushExamPolicy(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	ctx := context.Background()
+	room, _ := h.srv.Devices.CreateRoom(ctx, "Room A")
+	other, _ := h.srv.Devices.CreateRoom(ctx, "Room B")
+	var e exam.Exam
+	h.do("POST", "/api/exams", map[string]any{"name": "Quiz", "room_id": room.ID, "settings": map[string]any{"mode": "allowlist"}}, &e)
+	for _, to := range []string{exam.Ready, exam.Running} {
+		if code := h.do("POST", "/api/exams/"+itoa(e.ID)+"/transition", map[string]string{"to": to}, nil); code != 200 {
+			t.Fatalf("transition to %s: %d", to, code)
+		}
+	}
+
+	pc := h.connectAgent(t, "pc-1", protocol.Capabilities{}, false, okReply)
+	if code := h.do("POST", "/api/devices/"+pc.id+"/approve", map[string]any{"name": "PC-1", "room_id": room.ID}, nil); code != 200 {
+		t.Fatalf("approve: %d", code)
+	}
+	pc.all(t, policyIs(e.ID, true))
+	if code := h.do("PATCH", "/api/devices/"+pc.id, map[string]any{"name": "PC-1", "room_id": other.ID}, nil); code != 200 {
+		t.Fatalf("move: %d", code)
+	}
+	pc.all(t, policyIs(0, false))
+}
+
 func TestEditRunningExamPushesRulesAndAllowFromAlert(t *testing.T) {
 	h := newHarness(t)
 	h.login()

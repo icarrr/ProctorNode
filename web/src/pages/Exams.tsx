@@ -191,14 +191,16 @@ export function ExamForm(props: {
             <textarea rows={7} value={apps} onInput={(x) => setApps(x.currentTarget.value)} />
           </label>
           <label>
-            Websites, browser agents only <span class="muted">(host names, e.g. *.openai.com)</span>
+            Websites, Chrome and Edge only <span class="muted">(host names, e.g. *.openai.com)</span>
             <textarea rows={7} value={urls} onInput={(x) => setUrls(x.currentTarget.value)} />
           </label>
         </div>
         <p class="hint">
           Apps: alerts only, applications are never closed automatically. Websites: while the exam is running,
-          browser agents (Chromebooks, and Chrome/Edge with the ProctorNode extension) also block them (allow-list
-          blocks every unlisted site) and alert on attempts.
+          Chromebooks, browsers with the ProctorNode extension, and Chrome/Edge on Windows PCs block them (allow-list
+          blocks every unlisted site) and attempts raise alerts. On Windows PCs, tabs that are already open are blocked,
+          and alerted on, only at their next page load. Chrome older than 142 (Windows 7) must be reopened after the exam starts. Other
+          browsers such as Firefox are not blocked.
         </p>
       </fieldset>
 

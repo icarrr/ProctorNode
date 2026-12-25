@@ -71,12 +71,12 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
-	info := s.Info
+	info := s.info()
 	info.AgentPlatforms = s.installPlatforms()
-	if u := s.Info.preferredURL(); u != "" {
+	if u := info.preferredURL(); u != "" {
 		c := BuildSetupCommands(u, s.Info.Fingerprint, s.Info.SPKIPin)
 		if s.ExtensionFS != nil {
-			c.Chromebook = s.Info.chromebookURL()
+			c.Chromebook = info.chromebookURL()
 		}
 		c.Windows7 = s.windows7SetupCommand(u)
 		info.Setup = &c
@@ -146,6 +146,9 @@ func (s *Server) updateDevice(w http.ResponseWriter, r *http.Request, approve bo
 	s.agents.sendWelcome(r.Context(), d) // agent shows its new name / approval state
 	if d.LockDesired {
 		s.pushLockState(d, d.Capabilities) // lock screen shows the new name
+	}
+	if d.Approved && s.Registry.IsOnline(d.ID) {
+		s.pushExamPolicy(d) // the room, and so the exam, may have changed
 	}
 	s.pushDevice(d.ID)
 	writeJSON(w, http.StatusOK, s.annotated(d))

@@ -441,7 +441,8 @@ func (s *Server) pushPolicy(ctx context.Context, devices []device.Device, pol pr
 }
 
 // pushExamPolicy sends the room's current exam policy (or an empty one) to a
-// device that just connected, so restarts never leave a stale policy.
+// device that just connected, was approved or changed rooms, so it never keeps
+// a stale policy.
 func (s *Server) pushExamPolicy(d device.Device) {
 	go func() {
 		ctx := contextBG()

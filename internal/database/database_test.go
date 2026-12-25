@@ -46,3 +46,30 @@ func TestForeignKeysEnabled(t *testing.T) {
 		t.Fatal("expected foreign key violation")
 	}
 }
+
+func TestStopCodeMigrationCoversExistingDevices(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Back to the schema before 0008, with devices in it.
+	for _, q := range []string{
+		"ALTER TABLE devices DROP COLUMN stop_code",
+		"PRAGMA user_version = 7",
+		"INSERT INTO devices(id, machine_id, token_hash, name, created_at) VALUES ('a','a','a','a',0), ('b','b','b','b',0)",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow("SELECT count(DISTINCT stop_code) FROM devices WHERE length(stop_code) = 8").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("%d devices with their own code, want 2 (%v)", n, err)
+	}
+}

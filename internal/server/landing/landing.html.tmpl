@@ -25,6 +25,7 @@
       <a href="#features">Features</a>
       <a href="#how">How it works</a>
       <a href="#setup">Set up</a>
+      <a href="#stop">Stop</a>
     </nav>
     <span class="spacer"></span>
     <button type="button" class="icon-btn" data-theme-toggle hidden><svg aria-hidden="true"><use href="/brand/icons.svg#moon"/></svg></button>
@@ -227,6 +228,62 @@
         </article>
         {{end}}
         <p class="approve-note"><svg aria-hidden="true"><use href="/brand/icons.svg#check"/></svg>New devices wait until an operator approves them in the console.</p>
+      </div>
+    </div>
+  </section>
+  <section class="section" id="stop">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">Stop a device</span>
+        <h2>Stop or remove an agent</h2>
+        <p>Run the line on the client. It asks for that device's <strong>stop code</strong>, which only an operator can see in the console. Exam files already received stay on the PC.</p>
+      </div>
+      <div class="setup">
+        <article class="card">
+          <div class="card-top">
+            <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg></span>
+            <h3 class="grow">Windows: stop until restart</h3>
+            <span class="badge idle">Windows PowerShell as Administrator</span>
+          </div>
+          <div class="cmd">
+            <pre id="cmd-stop-windows" class="has-copy">&amp; "$env:ProgramFiles\ProctorNode\proctornode-agent.exe" stop</pre>
+            <button type="button" class="btn-ghost btn-sm copy" data-copy="cmd-stop-windows" hidden><svg aria-hidden="true"><use href="/brand/icons.svg#copy"/></svg><span class="copy-label">Copy</span></button>
+          </div>
+        </article>
+        <article class="card">
+          <div class="card-top">
+            <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#terminal"/></svg></span>
+            <h3 class="grow">Linux: stop until restart</h3>
+            <span class="badge idle">Terminal, as a sudo user</span>
+          </div>
+          <div class="cmd">
+            <pre id="cmd-stop-linux" class="has-copy">sudo /usr/local/bin/proctornode-agent stop</pre>
+            <button type="button" class="btn-ghost btn-sm copy" data-copy="cmd-stop-linux" hidden><svg aria-hidden="true"><use href="/brand/icons.svg#copy"/></svg><span class="copy-label">Copy</span></button>
+          </div>
+        </article>
+        <article class="card">
+          <div class="card-top">
+            <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#window"/></svg></span>
+            <h3 class="grow">Windows: remove</h3>
+            <span class="badge idle">Windows PowerShell as Administrator</span>
+          </div>
+          <div class="cmd">
+            <pre id="cmd-remove-windows" class="has-copy">&amp; "$env:ProgramFiles\ProctorNode\proctornode-agent.exe" uninstall; if($?){Start-Sleep 2; Remove-Item -Recurse -Force "$env:ProgramFiles\ProctorNode","$env:ProgramData\ProctorNode"}</pre>
+            <button type="button" class="btn-ghost btn-sm copy" data-copy="cmd-remove-windows" hidden><svg aria-hidden="true"><use href="/brand/icons.svg#copy"/></svg><span class="copy-label">Copy</span></button>
+          </div>
+        </article>
+        <article class="card">
+          <div class="card-top">
+            <span class="icon-tile"><svg aria-hidden="true"><use href="/brand/icons.svg#terminal"/></svg></span>
+            <h3 class="grow">Linux: remove</h3>
+            <span class="badge idle">Terminal, as a sudo user</span>
+          </div>
+          <div class="cmd">
+            <pre id="cmd-remove-linux" class="has-copy">sudo sh -c '/usr/local/bin/proctornode-agent uninstall &amp;&amp; rm -rf /usr/local/bin/proctornode-agent /var/lib/proctornode/agent.json /var/lib/proctornode/logs'</pre>
+            <button type="button" class="btn-ghost btn-sm copy" data-copy="cmd-remove-linux" hidden><svg aria-hidden="true"><use href="/brand/icons.svg#copy"/></svg><span class="copy-label">Copy</span></button>
+          </div>
+        </article>
+        <p class="note">To start a stopped agent again, run its stop line with <span class="mono">start</span> instead of <span class="mono">stop</span>; that needs no code.</p>
       </div>
     </div>
   </section>

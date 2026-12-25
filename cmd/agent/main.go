@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -14,11 +15,13 @@ import (
 	"strings"
 
 	"github.com/kardianos/service"
+	"golang.org/x/term"
 
 	"github.com/icarrr/proctornode/internal/agent"
 	"github.com/icarrr/proctornode/internal/discovery"
 	"github.com/icarrr/proctornode/internal/logging"
 	"github.com/icarrr/proctornode/internal/platform"
+	"github.com/icarrr/proctornode/internal/protocol"
 )
 
 var version = "dev" // set with -ldflags "-X main.version=…"
@@ -30,6 +33,7 @@ Usage:
   proctornode-agent install [flags]    save settings and install as a system service
   proctornode-agent uninstall          remove the system service
   proctornode-agent start|stop|status  control the installed service
+                                       (stop and uninstall ask for the device's stop code)
   proctornode-agent selftest [--input] check lock, screen capture and input on this desktop
   proctornode-agent version
 
@@ -136,6 +140,12 @@ func run(args []string) error {
 		log.Warn("logging to stderr only", "err", logErr)
 	}
 
+	if cmd == "stop" || cmd == "uninstall" {
+		if err := checkStopCode(opt.dataDir); err != nil {
+			return err
+		}
+	}
+
 	prg := &program{opt: opt, log: log}
 	svcArgs := []string{"run", "--data-dir", opt.dataDir, "--discovery-port", fmt.Sprint(opt.discoveryPort)}
 	if opt.filesDir != "" {
@@ -179,6 +189,10 @@ func run(args []string) error {
 		return nil
 	case "uninstall":
 		svc.Stop()
+		// Also when the service was already dead and could not clean up itself.
+		if _, err := platform.SystemWebPolicy().Set(nil, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "warning: websites may still be blocked:", err)
+		}
 		if err := svc.Uninstall(); err != nil {
 			return err
 		}
@@ -199,6 +213,48 @@ func run(args []string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+// checkStopCode asks for the code the console shows operators for this device.
+// It keeps users from stopping the agent with its own command; someone with
+// administrator rights can still stop the service through the OS.
+func checkStopCode(dataDir string) error {
+	var need []agent.State
+	// The default directory too, or an empty --data-dir would skip the code.
+	for _, dir := range []string{dataDir, platform.DefaultAgentDataDir()} {
+		store, err := agent.NewStore(dir)
+		if err != nil {
+			return err
+		}
+		st, err := store.Load()
+		if err != nil {
+			return fmt.Errorf("read agent settings (run as root/Administrator): %w", err)
+		}
+		if st.StopHash != "" {
+			need = append(need, st)
+		}
+	}
+	if len(need) == 0 {
+		return nil
+	}
+	fmt.Fprint(os.Stderr, "Stop code (ask the operator; it is on this device's page in the console): ")
+	var code string
+	if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {
+		b, err := term.ReadPassword(fd) // hidden: the code stays valid for this PC
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return err
+		}
+		code = string(b)
+	} else {
+		code, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	}
+	for _, st := range need {
+		if !st.StopAllowed(code) {
+			return errors.New("wrong stop code; the agent keeps running")
+		}
+	}
+	return nil
 }
 
 // saveSettings stores flags given on the command line into agent.json, so the
@@ -222,10 +278,12 @@ func saveSettings(o options) error {
 		if o.server != "" && o.server != s.ServerURL {
 			s.ServerURL = strings.TrimRight(o.server, "/")
 			s.DeviceID, s.DeviceToken, s.Fingerprint = "", "", ""
+			s.Policy = protocol.Policy{}
 		}
 		if o.fingerprint != "" && o.fingerprint != s.Fingerprint {
 			s.Fingerprint = o.fingerprint
 			s.DeviceID, s.DeviceToken = "", ""
+			s.Policy = protocol.Policy{}
 		}
 	})
 	return err

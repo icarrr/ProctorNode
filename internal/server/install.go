@@ -280,7 +280,7 @@ func BuildWindows7Command(plainBase, httpsURL, fingerprint string, hashes map[st
 		"$p=$env:ProgramW6432;if(-not $p){$p=$env:ProgramFiles};" +
 		"$d=Join-Path $p 'ProctorNode';$e=Join-Path $d 'proctornode-agent.exe';" +
 		"New-Item -ItemType Directory -Force -Path $d|Out-Null;" +
-		"if(Test-Path $e){try{& $e uninstall 2>&1|Out-Null}catch{}};" +
+		"try{Stop-Service -Force proctornode-agent;& sc.exe delete proctornode-agent|Out-Null;Start-Sleep 2}catch{};" +
 		"Move-Item -Force $t $e;" + install + "}"
 }
 

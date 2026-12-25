@@ -10,6 +10,7 @@ import (
 
 	"github.com/icarrr/proctornode/internal/helperipc"
 	"github.com/icarrr/proctornode/internal/platform"
+	"github.com/icarrr/proctornode/internal/policy"
 	"github.com/icarrr/proctornode/internal/protocol"
 )
 
@@ -170,6 +171,9 @@ func (s *supervisor) readLoop(hc *helperConn) {
 	s.mu.Unlock()
 	if wasCurrent {
 		s.a.Log.Warn("session helper exited; restarting")
+		if s.a.pm != nil {
+			s.a.pm.setSites(nil)
+		}
 		if watched { // the frozen last frame must not look live
 			s.a.emit(protocol.EventScreenInfo, protocol.ScreenInfo{Error: "Desktop helper restarting (user logged out?)…"})
 		}
@@ -196,6 +200,12 @@ func (s *supervisor) handle(hc *helperConn, f helperipc.Frame) {
 		if st, err := s.a.Store.Load(); err == nil && st.KeepAwake {
 			hc.w.JSON(helperipc.TKeepAwake, protocol.KeepAwakeParams{On: true})
 		}
+		if st, err := s.a.Store.Load(); err == nil {
+			if block, _, _ := policy.WebFilters(st.Policy, serverHost(st)); len(block) > 0 {
+				hc.w.JSON(helperipc.TWatchSites, helperipc.WatchSites{On: true})
+				hc.w.JSON(helperipc.TRefreshSites, nil)
+			}
+		}
 		s.mu.Lock()
 		screen := s.screen
 		s.mu.Unlock()
@@ -211,6 +221,11 @@ func (s *supervisor) handle(hc *helperConn, f helperipc.Frame) {
 			s.a.Log.Warn("lock overlay error", "err", ls.Error)
 		}
 		s.setState(func() { s.locked = ls.Locked })
+	case helperipc.TSites:
+		var sites helperipc.Sites
+		if f.Decode(&sites) == nil && s.a.pm != nil {
+			s.a.pm.setSites(sites.Hosts)
+		}
 	case helperipc.TLog:
 		var l helperipc.LogLine
 		if f.Decode(&l) == nil {

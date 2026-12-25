@@ -37,6 +37,7 @@ func TestLandingPage(t *testing.T) {
 	for _, want := range []string{
 		ts.URL + "/install/linux.sh", ts.URL + "/install/windows.ps1", "sha256//cGlu",
 		"AB:CD", "Version 1.2.3", `href="/login"`, `href="/brand/landing.css"`,
+		`id="stop"`, "proctornode-agent stop</pre>", "proctornode-agent.exe\" stop</pre>", "proctornode-agent uninstall &amp;&amp;",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("landing lacks %q", want)

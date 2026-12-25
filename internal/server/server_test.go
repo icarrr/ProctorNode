@@ -197,8 +197,15 @@ func TestEnrollConnectApproveFlow(t *testing.T) {
 		}
 		return w
 	}
-	if w := readWelcome(); w.Approved || w.HeartbeatInterval != 5 {
+	w := readWelcome()
+	if w.Approved || w.HeartbeatInterval != 5 {
 		t.Fatalf("welcome: %+v", w)
+	}
+	// The operator sees the stop code; the agent gets only its hash.
+	var withCode device.Device
+	h.do("GET", "/api/devices/"+reg.DeviceID, nil, &withCode)
+	if withCode.StopCode == "" || w.StopHash != auth.HashToken(withCode.StopCode) {
+		t.Fatalf("stop code %q, welcome hash %q", withCode.StopCode, w.StopHash)
 	}
 	send(protocol.TypeHeartbeat, protocol.Telemetry{CPUPercent: 24, MemPercent: 48, DiskPercent: 63, UptimeSeconds: 100})
 

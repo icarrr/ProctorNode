@@ -2,8 +2,8 @@
 # Fetches the patched Go toolchain that still targets Windows 7 SP1 / 8.1
 # (github.com/XTLS/go-win7; official Go dropped them in 1.21) into
 # .cache/go-win7-<version>, checks the pinned SHA-256, and prints the path of
-# its `go` binary. Used by `make dist GO_WIN7=$(scripts/go-win7.sh)` to build the
-# proctornode-agent-windows7-* agents. Bump VERSION and every SUM together, after
+# its `go` binary. Used by `make agents` (so by `make` and `make dist`) to build
+# the proctornode-agent-windows7-* agents. Bump VERSION and every SUM together, after
 # reviewing the fork's changes.
 set -euo pipefail
 

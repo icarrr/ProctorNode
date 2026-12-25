@@ -59,6 +59,9 @@ func TestInstallScripts(t *testing.T) {
 	if strings.Contains(sh, "arm64) SHA256") {
 		t.Error("sh script offers arm64 although no binary exists")
 	}
+	if strings.Contains(sh, "uninstall") {
+		t.Error("sh script upgrades with uninstall, which asks for the stop code")
+	}
 	if out, err := exec.Command("sh", "-n", "-c", sh).CombinedOutput(); err != nil {
 		t.Errorf("sh script syntax: %v %s", err, out)
 	}
@@ -71,7 +74,7 @@ func TestInstallScripts(t *testing.T) {
 		t.Error("ps1 script offers a windows binary that does not exist")
 	}
 	// PowerShell 2.0 (Windows 7) can't run these.
-	for _, bad := range []string{"Invoke-WebRequest", "Get-FileHash", "*>", "::Tls12"} {
+	for _, bad := range []string{"Invoke-WebRequest", "Get-FileHash", "*>", "::Tls12", "uninstall"} {
 		if strings.Contains(ps, bad) {
 			t.Errorf("ps1 script uses %q, which Windows PowerShell 2.0 lacks", bad)
 		}
@@ -154,7 +157,7 @@ func TestBuildWindows7Command(t *testing.T) {
 		}
 	}
 	// No .NET TLS at all: that is what fails on Windows 7 without the 2016 update.
-	for _, bad := range []string{"3072", "Tls12", "SecurityProtocol", "iwr", "Invoke-WebRequest", "Get-FileHash"} {
+	for _, bad := range []string{"3072", "Tls12", "SecurityProtocol", "iwr", "Invoke-WebRequest", "Get-FileHash", "uninstall"} {
 		if strings.Contains(c, bad) {
 			t.Errorf("windows7 line uses %q", bad)
 		}
@@ -339,6 +342,30 @@ func TestChromebookURL(t *testing.T) {
 	i.PlainPort = 0
 	if got := i.chromebookURL(); got != "" {
 		t.Errorf("no plain listener: %q", got)
+	}
+}
+
+// The console's IP can change while it runs: setup commands must follow it.
+func TestSetupCommandsFollowConsoleAddress(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	h.srv.ExtensionFS = fstest.MapFS{}
+	h.srv.Info.PlainPort = 8080
+	h.srv.Info.URLs = []string{"https://localhost:8443"} // no network at start
+	for _, ip := range []string{"10.0.0.5", "192.168.7.9"} {
+		h.srv.LiveURLs = func() []string { return []string{"https://localhost:8443", "https://" + ip + ":8443"} }
+		var info Info
+		if code := h.do("GET", "/api/server-info", nil, &info); code != 200 || info.Setup == nil {
+			t.Fatalf("server-info: %d %+v", code, info)
+		}
+		for _, got := range []string{strings.Join(info.URLs, " "), info.Setup.URL, info.Setup.Windows, info.Setup.Linux, info.Setup.Chromebook} {
+			if !strings.Contains(got, ip) {
+				t.Errorf("%q lacks the current address %s", got, ip)
+			}
+		}
+		if _, page := h.get("/"); !strings.Contains(page, "http://"+ip+":8080/chromebook") {
+			t.Errorf("landing page lacks the current Chromebook address %s", ip)
+		}
 	}
 }
 

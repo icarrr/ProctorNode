@@ -4,6 +4,17 @@ import { formatTime } from '../format'
 import type { BlockedMachine, ServerInfo, User } from '../types'
 import { Confirm, ME_CHANGED, Modal } from '../components/ui'
 
+// Same lines as internal/server/landing/landing.html.tmpl.
+const STOP_WINDOWS = '& "$env:ProgramFiles\\ProctorNode\\proctornode-agent.exe" stop'
+const STOP_LINUX = 'sudo /usr/local/bin/proctornode-agent stop'
+// Files are deleted only if the uninstall worked (it fails without admin rights).
+const UNINSTALL_WINDOWS =
+  '& "$env:ProgramFiles\\ProctorNode\\proctornode-agent.exe" uninstall; if($?){Start-Sleep 2; ' +
+  'Remove-Item -Recurse -Force "$env:ProgramFiles\\ProctorNode","$env:ProgramData\\ProctorNode"}'
+const UNINSTALL_LINUX =
+  "sudo sh -c '/usr/local/bin/proctornode-agent uninstall && rm -rf /usr/local/bin/proctornode-agent " +
+  "/var/lib/proctornode/agent.json /var/lib/proctornode/logs'"
+
 export function Settings() {
   const [info, setInfo] = useState<ServerInfo | null>(null)
   useEffect(() => {
@@ -44,6 +55,32 @@ export function Settings() {
           <em>New devices waiting for approval</em>, and only an operator can approve it and put it in a room.
         </p>
         {info && <SetupInstructions info={info} serverURL={serverURL} />}
+      </section>
+
+      <section class="card">
+        <h2>Stop or remove an agent</h2>
+        <p class="hint">
+          Paste a line on the client: on Windows in PowerShell as Administrator, on Linux in a terminal. It asks for
+          the <strong>stop code</strong> on that device's page here. Both stop monitoring and unblock websites. The
+          lines are also on the public page, so you can copy them on the client without signing in. If the PC is locked, unlock it first. To lift only the exam rules, move the
+          device out of the exam's room instead.
+        </p>
+        <h3>Stop until the next restart: Windows</h3>
+        <CopyBlock text={STOP_WINDOWS} />
+        <h3>Stop until the next restart: Linux</h3>
+        <CopyBlock text={STOP_LINUX} />
+        <p class="hint">
+          The device shows as offline. To resume sooner, run the same line with <code>start</code> instead of{' '}
+          <code>stop</code>.
+        </p>
+        <h3>Remove: Windows</h3>
+        <CopyBlock text={UNINSTALL_WINDOWS} />
+        <h3>Remove: Linux</h3>
+        <CopyBlock text={UNINSTALL_LINUX} />
+        <p class="hint">
+          Exam files already received stay on the PC. Then open the device here and click <strong>Remove</strong>. Untick <em>Also block this machine</em> if you will
+          install it again. For the browser extension, remove it in <code>chrome://extensions</code> instead.
+        </p>
       </section>
 
       <BlockedMachines />

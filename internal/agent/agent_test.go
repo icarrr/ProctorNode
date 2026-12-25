@@ -141,6 +141,11 @@ func TestAgentEnrollsWithPinnedCertAndReportsTelemetry(t *testing.T) {
 		t.Fatalf("stored device: %+v err=%v", d, err)
 	}
 
+	waitFor(t, "stop code hash", func() bool {
+		st, _ := store.Load()
+		return st.StopHash != "" && st.StopAllowed(d.StopCode) && !st.StopAllowed("00000000")
+	})
+
 	// Removing the device makes the agent register again (enrollment is
 	// open) as a new pending device with fresh credentials.
 	st, _ := store.Load()
@@ -149,6 +154,10 @@ func TestAgentEnrollsWithPinnedCertAndReportsTelemetry(t *testing.T) {
 	waitFor(t, "re-enrollment", func() bool {
 		st, _ := store.Load()
 		return st.DeviceToken != "" && st.DeviceToken != oldToken
+	})
+	waitFor(t, "the old stop code to stop working", func() bool {
+		st, _ := store.Load()
+		return st.StopHash != "" && !st.StopAllowed(d.StopCode)
 	})
 }
 
@@ -429,5 +438,20 @@ func TestRelocateFollowsPinnedConsoleBeacon(t *testing.T) {
 	// Same address again: nothing to do.
 	if a.relocate(context.Background()) {
 		t.Fatal("relocated to the same address")
+	}
+}
+
+func TestStopAllowed(t *testing.T) {
+	st := State{StopHash: auth.HashToken("4F7A92C1")}
+	for code, want := range map[string]bool{
+		"4F7A92C1": true, "4f7a-92c1": true, " 4F7A 92C1\r\n": true,
+		"": false, "4F7A92C": false, "4F7A92C2": false, st.StopHash: false,
+	} {
+		if got := st.StopAllowed(code); got != want {
+			t.Errorf("StopAllowed(%q) = %v, want %v", code, got, want)
+		}
+	}
+	if !(State{}).StopAllowed("") {
+		t.Error("an agent that never got a code must stop without one")
 	}
 }

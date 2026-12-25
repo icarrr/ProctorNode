@@ -15,14 +15,13 @@ CONSOLE_TARGETS := windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/am
 # macOS agent is deferred (needs CGO + TCC permissions); see docs/MEMORY.md.
 AGENT_TARGETS   := windows/amd64 windows/arm64 linux/amd64 linux/arm64
 # Windows 7 SP1 / 8.1 agents (proctornode-agent-windows7-<arch>.exe) need the
-# patched XTLS/go-win7 toolchain: `make dist GO_WIN7=$$(scripts/go-win7.sh)`.
-# Without GO_WIN7, dist skips them.
-GO_WIN7         ?=
+# patched XTLS/go-win7 toolchain, which scripts/go-win7.sh fetches once. Where it
+# has no build for the host, skip them with `make LEGACY_ARCHS=`.
 LEGACY_ARCHS    := amd64 386
 
-.PHONY: all web build test test-ext vet loadtest run run-desktop run-agent dist bundles extension desktop clean
+.PHONY: all web build agents test test-ext vet loadtest run run-desktop run-agent dist bundles extension desktop clean
 
-all: web build
+all: build
 
 web/node_modules: web/package.json
 	$(NPM) install --no-fund --no-audit
@@ -33,8 +32,9 @@ web: web/node_modules
 	rm -rf web/dist/assets web/dist/index.html
 	$(NPM) run build
 
-## build: console + agent for this machine into bin/
-build:
+## build (or just `make`): everything `make run` needs, into bin/: the console and agent for this
+## machine, and every agent the one-line setup hands out
+build: web agents
 	$(GOBUILD) -o bin/proctornode-console ./cmd/console
 	$(GOBUILD) -o bin/proctornode-agent ./cmd/agent
 
@@ -61,13 +61,18 @@ loadtest:
 	LOAD_N=80 $(LOADTEST) -o $(LOADTEST_OUT)/server.test -outputdir $(abspath $(LOADTEST_OUT)) -cpuprofile cpu-80.pprof \
 		-mutexprofile mutex-80.pprof -mutexprofilefraction 5 -blockprofile block-80.pprof -blockprofilerate 100000 ./internal/server
 
+# The run targets never build: run `make` first after changing code.
 ## run: console with a throwaway data dir in ./.dev
-run: build
+run:
+	@[ -x bin/proctornode-console ] || { echo "bin/proctornode-console is missing: run 'make' first" >&2; exit 1; }
 	./bin/proctornode-console --data-dir .dev/console
 
-## run-desktop: build and open the desktop app (data in ~/.proctornode; stop `make run`
-## first, both listen on :8443)
-run-desktop: desktop
+## run-desktop: open the desktop app (data in ~/.proctornode; stop `make run` first, both
+## listen on :8443). It serves the agents beside it, so they are copied from bin/.
+run-desktop:
+	@ls dist/desktop/ProctorNode-$(DESKTOP_OS)-$(DESKTOP_ARCH)* bin/proctornode-agent-* >/dev/null 2>&1 || \
+		{ echo "the desktop app or the agents are missing: run 'make build desktop' first" >&2; exit 1; }
+	cp bin/proctornode-agent-* dist/desktop/
 ifeq ($(DESKTOP_OS),darwin)
 	open -n -W dist/desktop/ProctorNode-darwin-$(DESKTOP_ARCH).app
 else
@@ -75,8 +80,24 @@ else
 endif
 
 ## run-agent: local agent against `make run` (approve it in the console)
-run-agent: build
+run-agent:
+	@[ -x bin/proctornode-agent ] || { echo "bin/proctornode-agent is missing: run 'make' first" >&2; exit 1; }
 	./bin/proctornode-agent run --data-dir .dev/agent --server https://localhost:8443
+
+## agents: Windows/Linux agents into $(AGENTS_OUT), where the console finds them for one-line setup
+AGENTS_OUT ?= bin
+agents:
+	mkdir -p $(AGENTS_OUT)
+	for t in $(AGENT_TARGETS); do \
+		os=$${t%/*}; arch=$${t#*/}; ext=$$([ $$os = windows ] && echo .exe); \
+		GOOS=$$os GOARCH=$$arch $(GOBUILD) -o $(AGENTS_OUT)/proctornode-agent-$$os-$$arch$$ext ./cmd/agent || exit 1; \
+	done
+	# -buildvcs=false: the fork's macOS build is x86_64 even for Apple silicon, where git can't start under Rosetta.
+	for arch in $(LEGACY_ARCHS); do \
+		go7=$$(scripts/go-win7.sh) || exit 1; \
+		GOTOOLCHAIN=local GOOS=windows GOARCH=$$arch CGO_ENABLED=0 "$$go7" build -buildvcs=false -trimpath -ldflags "$(LDFLAGS)" \
+			-o $(AGENTS_OUT)/proctornode-agent-windows7-$$arch.exe ./cmd/agent || exit 1; \
+	done
 
 ## dist: release binaries named as in PRD §30
 dist: web
@@ -86,16 +107,7 @@ dist: web
 		os=$${t%/*}; arch=$${t#*/}; ext=$$([ $$os = windows ] && echo .exe); \
 		GOOS=$$os GOARCH=$$arch $(GOBUILD) -o dist/proctornode-console-$$os-$$arch$$ext ./cmd/console || exit 1; \
 	done
-	for t in $(AGENT_TARGETS); do \
-		os=$${t%/*}; arch=$${t#*/}; ext=$$([ $$os = windows ] && echo .exe); \
-		GOOS=$$os GOARCH=$$arch $(GOBUILD) -o dist/proctornode-agent-$$os-$$arch$$ext ./cmd/agent || exit 1; \
-	done
-	@if [ -n "$(GO_WIN7)" ]; then \
-		for arch in $(LEGACY_ARCHS); do \
-			GOTOOLCHAIN=local GOOS=windows GOARCH=$$arch CGO_ENABLED=0 $(GO_WIN7) build -trimpath -ldflags "$(LDFLAGS)" \
-				-o dist/proctornode-agent-windows7-$$arch.exe ./cmd/agent || exit 1; \
-		done; \
-	else echo "GO_WIN7 not set: skipping the Windows 7/8.1 agents"; fi
+	$(MAKE) agents AGENTS_OUT=dist
 	$(MAKE) extension
 	cd dist && shasum -a 256 * > SHA256SUMS
 	ls -lh dist

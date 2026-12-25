@@ -164,11 +164,14 @@ func (a *App) Serve(ctx context.Context, opt ServeOptions) error {
 		ln = tls.NewListener(ln, tlsCfg)
 	}
 
-	info := server.Info{Version: server.Version, Fingerprint: fingerprint, SPKIPin: spkiPin}
-	info.URLs = append(info.URLs, fmt.Sprintf("%s://localhost:%d", scheme, port))
-	for _, ip := range localIPs() {
-		info.URLs = append(info.URLs, fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(ip.String(), strconv.Itoa(port))))
+	liveURLs := func() []string {
+		urls := []string{fmt.Sprintf("%s://localhost:%d", scheme, port)}
+		for _, ip := range localIPs() {
+			urls = append(urls, fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(ip.String(), strconv.Itoa(port))))
+		}
+		return urls
 	}
+	info := server.Info{Version: server.Version, Fingerprint: fingerprint, SPKIPin: spkiPin, URLs: liveURLs()}
 
 	// Plain-HTTP listener: unmanaged Chromebooks connect to it, because a
 	// browser cannot pin the self-signed certificate (see server.PlainHandler).
@@ -184,7 +187,7 @@ func (a *App) Serve(ctx context.Context, opt ServeOptions) error {
 		Auth: a.Auth, Audit: a.Audit, Devices: a.Store, Registry: device.NewRegistry(),
 		Files: filetransfer.New(a.DB, a.Paths.Files),
 		Exams: exam.New(a.DB),
-		WebFS: opt.WebFS, Info: info, Log: log, AgentsDir: cfg.ResolveAgentsDir(),
+		WebFS: opt.WebFS, Info: info, LiveURLs: liveURLs, Log: log, AgentsDir: cfg.ResolveAgentsDir(),
 		ExtensionFS:          opt.ExtensionFS,
 		OnCredentialsChanged: func() { a.CleanupInitialPassword(context.Background()) },
 	})

@@ -29,15 +29,17 @@ const MaxFrame = 16 << 20
 
 // Message types, service → helper.
 const (
-	TLock        = "lock"         // LockRequest
-	TScreenStart = "screen.start" // ScreenRequest
-	TScreenStop  = "screen.stop"
-	TKeyframe    = "screen.keyframe"
-	TRemoteBegin = "remote.begin" // RemoteRequest
-	TRemoteEnd   = "remote.end"
-	TInput       = "input"      // protocol.InputEvent
-	TKeepAwake   = "keep_awake" // protocol.KeepAwakeParams
-	TNotify      = "notify"     // protocol.NotifyParams
+	TLock         = "lock"         // LockRequest
+	TScreenStart  = "screen.start" // ScreenRequest
+	TScreenStop   = "screen.stop"
+	TKeyframe     = "screen.keyframe"
+	TRemoteBegin  = "remote.begin" // RemoteRequest
+	TRemoteEnd    = "remote.end"
+	TInput        = "input"         // protocol.InputEvent
+	TKeepAwake    = "keep_awake"    // protocol.KeepAwakeParams
+	TNotify       = "notify"        // protocol.NotifyParams
+	TWatchSites   = "sites.watch"   // WatchSites
+	TRefreshSites = "sites.refresh" // make open browsers reload the website rules
 )
 
 // Message types, helper → service.
@@ -46,6 +48,7 @@ const (
 	TLockState  = "lock.state"  // LockState
 	TScreenInfo = "screen.info" // protocol.ScreenInfo
 	TLog        = "log"         // LogLine
+	TSites      = "sites"       // Sites
 )
 
 // Caps are the desktop features the helper can provide in this session.
@@ -79,6 +82,16 @@ type ScreenRequest = protocol.ScreenParams
 
 // RemoteRequest starts a remote-assistance session (shows the banner).
 type RemoteRequest = protocol.RemoteParams
+
+// WatchSites turns reporting of blocked websites on (exam running) or off.
+type WatchSites struct {
+	On bool `json:"on"`
+}
+
+// Sites lists the hosts whose "blocked" page a browser window shows now.
+type Sites struct {
+	Hosts []string `json:"hosts"`
+}
 
 // LogLine forwards helper diagnostics to the service log.
 type LogLine struct {

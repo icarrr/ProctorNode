@@ -67,6 +67,18 @@ type Desktop interface {
 	Close() error
 }
 
+// TitleReader is implemented by desktops that can list the titles of open
+// browser windows, used to notice blocked websites during an exam.
+type TitleReader interface {
+	BrowserTitles() []string
+}
+
+// PolicyRefresher is implemented by desktops that can make the user's open
+// browsers reload their admin policies (see WebPolicy) without closing.
+type PolicyRefresher interface {
+	RefreshBrowserPolicies() error
+}
+
 // CursorReader is implemented by desktops that can report the pointer
 // position (0..1, like InputEvent), used by self-tests to verify injection.
 type CursorReader interface {

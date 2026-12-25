@@ -40,6 +40,7 @@ type Agent struct {
 	FindSession  func() (platform.Session, bool, error)              // default platform.ActiveSession
 	StartHelper  func(platform.Session) (platform.HelperProc, error) // default: this binary, session-helper
 	Awake        platform.KeepAwake                                  // default platform.SystemKeepAwake
+	WebPolicy    platform.WebPolicy                                  // default platform.SystemWebPolicy
 	Executable   string                                              // own binary, default os.Executable
 	SmokeTest    func(ctx context.Context, path string) error        // default: run "<path> version"
 	Exit         func(code int)                                      // default os.Exit (after a self-update)
@@ -48,6 +49,8 @@ type Agent struct {
 	dl  *downloader
 	sup *supervisor
 	pm  *policyMonitor
+
+	webMu sync.Mutex // serialises syncWebPolicy
 
 	updating  atomic.Bool // an agent.update is running
 	sumOnce   sync.Once
@@ -119,7 +122,11 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.Log.Warn("keep-awake", "err", err)
 		}
 	}
-	go a.sup.run(ctx)
+	a.syncWebPolicy() // logs its own errors
+	// The helper outlives ctx: it still has to make browsers drop the rules below.
+	supCtx, stopSup := context.WithCancel(context.WithoutCancel(ctx))
+	supDone := make(chan struct{})
+	go func() { a.sup.run(supCtx); close(supDone) }()
 	a.Log.Info("agent starting", "version", AgentVersion, "hostname", a.sys.Hostname, "os", a.sys.OSVersion,
 		"state", a.Store.Path())
 
@@ -147,6 +154,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		sleep(ctx, backoff.next())
 	}
+	// A stopped agent hears no "exam finished", so it must not leave websites blocked.
+	a.setWebFilters(nil, nil) // logs its own errors
+	stopSup()
+	<-supDone
 	return nil
 }
 
@@ -220,9 +231,11 @@ func (a *Agent) step(ctx context.Context) error {
 	err = a.connect(ctx, client, st)
 	if errors.Is(err, errUnauthorized) {
 		// Device was removed or re-registered elsewhere: drop credentials so
-		// the next attempt registers again (as pending).
+		// the next attempt registers again (as pending). The exam policy goes
+		// too: a pending device gets no updates, so it would never be lifted.
 		a.Log.Warn("console rejected device credentials; will re-enroll")
-		a.Store.Update(func(s *State) { s.DeviceID, s.DeviceToken = "", "" })
+		a.Store.Update(func(s *State) { s.DeviceID, s.DeviceToken, s.StopHash, s.Policy = "", "", "", protocol.Policy{} })
+		a.syncWebPolicy()
 	}
 	return err
 }
@@ -374,6 +387,11 @@ func (a *Agent) readLoop(ctx context.Context, c *websocket.Conn, welcomed chan<-
 			var w protocol.Welcome
 			if env.DecodePayload(&w) != nil {
 				continue
+			}
+			if st, err := a.Store.Load(); err == nil && w.StopHash != "" && w.StopHash != st.StopHash {
+				if _, err := a.Store.Update(func(s *State) { s.StopHash = w.StopHash }); err != nil {
+					a.Log.Error("save stop code", "err", err)
+				}
 			}
 			status := "PENDING approval"
 			if w.Approved {

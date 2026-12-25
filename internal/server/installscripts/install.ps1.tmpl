@@ -75,8 +75,9 @@ try {
     if ((Get-Sha256Hex $tmp) -ne $sums[$arch]) {
         throw 'ProctorNode setup: checksum mismatch: download corrupted or tampered with.'
     }
-    # Stops and removes an older agent; fails harmlessly when none is installed.
-    if (Test-Path $exe) { try { & $exe uninstall 2>&1 | Out-Null } catch {} }
+    # Stops and removes an older agent's service; fails harmlessly when none is installed.
+    # Not through the agent itself, which asks for a stop code.
+    try { Stop-Service -Force proctornode-agent; & sc.exe delete proctornode-agent | Out-Null; Start-Sleep 2 } catch {}
     Move-Item -Force $tmp $exe
 } finally {
     Remove-Item -Force -ErrorAction SilentlyContinue $tmp
