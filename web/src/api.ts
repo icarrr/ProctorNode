@@ -71,6 +71,8 @@ export const api = {
   logout: () => request<void>('POST', '/api/logout'),
   me: () => request<User>('GET', '/api/me'),
   serverInfo: () => request<ServerInfo>('GET', '/api/server-info'),
+  stopCode: () => request<{ code: string }>('GET', '/api/stop-code'),
+  setStopCode: (code: string) => request<{ code: string }>('PUT', '/api/stop-code', { code }),
 
   devices: () => request<Device[]>('GET', '/api/devices'),
   updateDevice: (id: string, name: string, room_id: number | null) =>

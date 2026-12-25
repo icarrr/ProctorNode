@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -23,6 +25,9 @@ type Config struct {
 	// InsecureDev serves plain HTTP with no TLS. Development only: device
 	// tokens and passwords cross the LAN in clear text.
 	InsecureDev bool `yaml:"insecure_dev"`
+	// PublicURL is the https:// address of a Cloudflare Tunnel in front of this
+	// console. Requests for that host get setup commands without a pin.
+	PublicURL string `yaml:"public_url,omitempty"`
 	// DiscoveryPort is the UDP port for LAN beacons; 0 disables discovery.
 	DiscoveryPort int `yaml:"discovery_port"`
 	// LogLevel is "info" (default) or "debug". Logs go to stderr and logs/console.log.
@@ -93,6 +98,8 @@ func Layout(root string) (Paths, error) {
 	return p, nil
 }
 
+var publicURL = regexp.MustCompile(`^https://[A-Za-z0-9.\-]+$`)
+
 // LoadConfig reads config.yaml, writing the defaults on first run.
 func LoadConfig(path string) (Config, error) {
 	cfg := DefaultConfig()
@@ -110,6 +117,13 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if cfg.Listen == "" {
 		return cfg, fmt.Errorf("%s: listen must not be empty", path)
+	}
+	if cfg.PublicURL != "" {
+		cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
+		// The host ends up inside setup scripts, so only plain hostnames pass.
+		if !publicURL.MatchString(cfg.PublicURL) {
+			return cfg, fmt.Errorf("%s: public_url must look like https://proctor.example.com", path)
+		}
 	}
 	return cfg, nil
 }

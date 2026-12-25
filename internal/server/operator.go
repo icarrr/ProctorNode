@@ -10,6 +10,7 @@ import (
 	"github.com/icarrr/proctornode/internal/audit"
 	"github.com/icarrr/proctornode/internal/auth"
 	"github.com/icarrr/proctornode/internal/device"
+	"github.com/icarrr/proctornode/internal/tlspin"
 )
 
 // Session ---------------------------------------------------------------------
@@ -22,7 +23,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if ok, wait := s.throttle.Allowed(ip); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeError(w, http.StatusTooManyRequests, fmt.Sprintf("too many failed logins; try again in %d minutes", int(wait.Minutes())+1))
@@ -73,7 +74,15 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 	info := s.info()
 	info.AgentPlatforms = s.installPlatforms()
-	if u := info.preferredURL(); u != "" {
+	if u := s.Info.PublicURL; s.isPublic(r) {
+		// Seen through the tunnel: show the address and trust mode that work there.
+		info.URLs, info.Fingerprint, info.SPKIPin = []string{u}, tlspin.PublicCA, ""
+		c := BuildSetupCommands(u, "", "")
+		if s.ExtensionFS != nil {
+			c.Chromebook = u + "/chromebook"
+		}
+		info.Setup = &c
+	} else if u := info.preferredURL(); u != "" {
 		c := BuildSetupCommands(u, s.Info.Fingerprint, s.Info.SPKIPin)
 		if s.ExtensionFS != nil {
 			c.Chromebook = info.chromebookURL()
@@ -82,6 +91,47 @@ func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 		info.Setup = &c
 	}
 	writeJSON(w, http.StatusOK, info)
+}
+
+// Stop code -------------------------------------------------------------------
+
+type stopCode struct {
+	Code string `json:"code"`
+}
+
+func (s *Server) handleGetStopCode(w http.ResponseWriter, r *http.Request) {
+	code, err := s.Devices.StopCode(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stopCode{code})
+}
+
+// handleSetStopCode changes the code for every device. Agents that are offline
+// keep the old one until they connect again.
+func (s *Server) handleSetStopCode(w http.ResponseWriter, r *http.Request) {
+	var req stopCode
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	code, err := s.Devices.SetStopCode(r.Context(), req.Code)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionChangeStopCode, "all devices", "", "")
+	list, err := s.Devices.List(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	for _, d := range list {
+		if d.Approved && s.Registry.IsOnline(d.ID) {
+			go s.sendWelcome(contextBG(), d) // one stuck PC must not delay the others
+		}
+	}
+	writeJSON(w, http.StatusOK, stopCode{code})
 }
 
 // Devices ---------------------------------------------------------------------
@@ -143,7 +193,7 @@ func (s *Server) updateDevice(w http.ResponseWriter, r *http.Request, approve bo
 		}
 	}
 	s.Audit.Record(r.Context(), user, action, d.Name, detail, "")
-	s.agents.sendWelcome(r.Context(), d) // agent shows its new name / approval state
+	s.sendWelcome(r.Context(), d) // agent shows its new name / approval state
 	if d.LockDesired {
 		s.pushLockState(d, d.Capabilities) // lock screen shows the new name
 	}

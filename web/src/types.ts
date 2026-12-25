@@ -40,8 +40,6 @@ export interface Device {
   arch: string
   agent_type: string
   agent_version: string
-  /** Asked for by `proctornode-agent stop|uninstall` on the client. */
-  stop_code: string
   /** The console holds a different agent build for this device's platform. */
   update_available: boolean
   ip: string

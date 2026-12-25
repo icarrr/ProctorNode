@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/icarrr/proctornode/internal/auth"
@@ -23,7 +22,7 @@ type State struct {
 	DeviceID    string `json:"device_id,omitempty"`
 	DeviceToken string `json:"device_token,omitempty"`
 
-	// SHA-256 of the device's stop code, kept so it also works while the
+	// SHA-256 of the console's stop code, kept so it also works while the
 	// console is down. Empty: the console never sent one, so none is asked.
 	StopHash string `json:"stop_hash,omitempty"`
 
@@ -97,6 +96,5 @@ func (s *Store) Update(fn func(*State)) (State, error) {
 // StopAllowed reports whether code, typed with any case, spaces or dashes, may
 // stop this agent.
 func (s State) StopAllowed(code string) bool {
-	code = strings.ToUpper(strings.NewReplacer("-", "", " ", "", "\r", "", "\n", "").Replace(code))
-	return s.StopHash == "" || auth.TokenMatches(code, s.StopHash)
+	return s.StopHash == "" || auth.TokenMatches(auth.NormalizeStopCode(code), s.StopHash)
 }

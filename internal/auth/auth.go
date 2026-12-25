@@ -280,3 +280,9 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	_, err := s.DB.ExecContext(ctx, "DELETE FROM sessions WHERE token_hash = ?", HashToken(token))
 	return err
 }
+
+// NormalizeStopCode is the form of a stop code that is stored and hashed: upper
+// case, without spaces, dashes and line ends.
+func NormalizeStopCode(code string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "", " ", "", "\r", "", "\n", "").Replace(code))
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,13 +37,6 @@ func TestRegisterAuthenticateApprove(t *testing.T) {
 	}
 	if d.Approved || d.Name != "PC-023" {
 		t.Fatalf("new device: %+v", d)
-	}
-	other, _, err := s.Register(ctx, Registration{MachineID: "m2", Hostname: "PC-024"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if o, _ := s.Get(ctx, other); len(d.StopCode) != 8 || o.StopCode == d.StopCode {
-		t.Fatalf("stop codes %q and %q, want two different 8-character codes", d.StopCode, o.StopCode)
 	}
 	if _, err := s.Authenticate(ctx, id, "wrong"); err == nil {
 		t.Fatal("wrong token accepted")
@@ -229,5 +223,28 @@ func TestBlockAndPendingCap(t *testing.T) {
 	// A known machine may still re-register at the cap.
 	if _, _, err := s.Register(ctx, Registration{MachineID: "m1"}); err != nil {
 		t.Fatalf("known machine at the cap: %v", err)
+	}
+}
+
+func TestSetStopCode(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s, ctx := NewStore(db), context.Background()
+	if code, err := s.StopCode(ctx); err != nil || len(code) != 8 {
+		t.Fatalf("first code %q, %v", code, err)
+	}
+	if code, err := s.SetStopCode(ctx, " exam-2026 b"); err != nil || code != "EXAM2026B" {
+		t.Fatalf("set: %q, %v", code, err)
+	}
+	for _, bad := range []string{"", "short-7", "exam_2026", "ujian2026é", strings.Repeat("A", 33)} {
+		if _, err := s.SetStopCode(ctx, bad); !errors.Is(err, ErrBadStopCode) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if code, _ := s.StopCode(ctx); code != "EXAM2026B" {
+		t.Fatalf("code after rejected changes: %q", code)
 	}
 }

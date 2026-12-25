@@ -47,7 +47,7 @@ func TestForeignKeysEnabled(t *testing.T) {
 	}
 }
 
-func TestStopCodeMigrationCoversExistingDevices(t *testing.T) {
+func TestStopCodeMigrationKeepsExistingDevices(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.db")
 	db, err := Open(path)
 	if err != nil {
@@ -55,7 +55,7 @@ func TestStopCodeMigrationCoversExistingDevices(t *testing.T) {
 	}
 	// Back to the schema before 0008, with devices in it.
 	for _, q := range []string{
-		"ALTER TABLE devices DROP COLUMN stop_code",
+		"DROP TABLE settings",
 		"PRAGMA user_version = 7",
 		"INSERT INTO devices(id, machine_id, token_hash, name, created_at) VALUES ('a','a','a','a',0), ('b','b','b','b',0)",
 	} {
@@ -69,7 +69,8 @@ func TestStopCodeMigrationCoversExistingDevices(t *testing.T) {
 	}
 	defer db.Close()
 	var n int
-	if err := db.QueryRow("SELECT count(DISTINCT stop_code) FROM devices WHERE length(stop_code) = 8").Scan(&n); err != nil || n != 2 {
-		t.Fatalf("%d devices with their own code, want 2 (%v)", n, err)
+	var code string
+	if err := db.QueryRow("SELECT (SELECT count(*) FROM devices), value FROM settings WHERE key = 'stop_code'").Scan(&n, &code); err != nil || n != 2 || len(code) != 8 {
+		t.Fatalf("%d devices, code %q, want 2 and one 8-character code (%v)", n, code, err)
 	}
 }

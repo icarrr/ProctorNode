@@ -76,9 +76,8 @@ func (c *console) operator(t *testing.T) *http.Client {
 
 // operatorDelete removes a device through the real operator API, which also
 // closes the agent's socket.
-func (c *console) operatorDelete(t *testing.T, id string) {
+func (c *console) operatorDelete(t *testing.T, hc *http.Client, id string) {
 	t.Helper()
-	hc := c.operator(t)
 	req, _ := http.NewRequest("DELETE", c.ts.URL+"/api/devices/"+id, nil)
 	resp, err := hc.Do(req)
 	if err != nil || resp.StatusCode != 204 {
@@ -141,23 +140,41 @@ func TestAgentEnrollsWithPinnedCertAndReportsTelemetry(t *testing.T) {
 		t.Fatalf("stored device: %+v err=%v", d, err)
 	}
 
+	// Once approved, the agent asks for the console's stop code and follows changes.
+	hc := c.operator(t)
+	call := func(method, path, body string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, c.ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := hc.Do(req)
+		if err != nil || resp.StatusCode != 200 {
+			t.Fatalf("%s %s: %v %v", method, path, err, resp)
+		}
+		resp.Body.Close()
+	}
+	first, err := c.devices.StopCode(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/devices/"+id+"/approve", `{"name":"PC-1"}`)
 	waitFor(t, "stop code hash", func() bool {
 		st, _ := store.Load()
-		return st.StopHash != "" && st.StopAllowed(d.StopCode) && !st.StopAllowed("00000000")
+		return st.StopHash != "" && st.StopAllowed(first)
+	})
+	call("PUT", "/api/stop-code", `{"code":"exam-2026"}`)
+	waitFor(t, "the new stop code to replace the old one", func() bool {
+		st, _ := store.Load()
+		return st.StopAllowed("exam2026") && !st.StopAllowed(first)
 	})
 
 	// Removing the device makes the agent register again (enrollment is
 	// open) as a new pending device with fresh credentials.
 	st, _ := store.Load()
 	oldToken := st.DeviceToken
-	c.operatorDelete(t, id)
+	c.operatorDelete(t, hc, id)
 	waitFor(t, "re-enrollment", func() bool {
 		st, _ := store.Load()
 		return st.DeviceToken != "" && st.DeviceToken != oldToken
-	})
-	waitFor(t, "the old stop code to stop working", func() bool {
-		st, _ := store.Load()
-		return st.StopHash != "" && !st.StopAllowed(d.StopCode)
 	})
 }
 

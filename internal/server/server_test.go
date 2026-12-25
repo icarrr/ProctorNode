@@ -93,10 +93,13 @@ func (h *harness) login() {
 
 func TestOperatorRoutesRequireLogin(t *testing.T) {
 	h := newHarness(t)
-	for _, p := range []string{"/api/devices", "/api/rooms", "/api/audit", "/api/me"} {
+	for _, p := range []string{"/api/devices", "/api/rooms", "/api/audit", "/api/me", "/api/stop-code"} {
 		if code := h.do("GET", p, nil, nil); code != http.StatusUnauthorized {
 			t.Errorf("%s without session: %d", p, code)
 		}
+	}
+	if code := h.do("PUT", "/api/stop-code", stopCode{"HACKED2026"}, nil); code != http.StatusUnauthorized {
+		t.Errorf("change stop code without session: %d", code)
 	}
 	if code := h.do("POST", "/api/login", map[string]string{"username": "x", "password": "y"}, nil); code != http.StatusUnauthorized {
 		t.Errorf("bad login: %d", code)
@@ -182,7 +185,7 @@ func TestEnrollConnectApproveFlow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	send(protocol.TypeHello, protocol.Hello{ProtocolVersion: protocol.Version, Hostname: "PC-023", OS: "windows",
+	send(protocol.TypeHello, protocol.Hello{ProtocolVersion: protocol.Version, Hostname: "PC-023", OS: "windows", AgentType: "native",
 		OSVersion: "Windows 11", Capabilities: protocol.Capabilities{Monitoring: true}})
 
 	readWelcome := func() protocol.Welcome {
@@ -201,11 +204,8 @@ func TestEnrollConnectApproveFlow(t *testing.T) {
 	if w.Approved || w.HeartbeatInterval != 5 {
 		t.Fatalf("welcome: %+v", w)
 	}
-	// The operator sees the stop code; the agent gets only its hash.
-	var withCode device.Device
-	h.do("GET", "/api/devices/"+reg.DeviceID, nil, &withCode)
-	if withCode.StopCode == "" || w.StopHash != auth.HashToken(withCode.StopCode) {
-		t.Fatalf("stop code %q, welcome hash %q", withCode.StopCode, w.StopHash)
+	if w.StopHash != "" {
+		t.Fatal("a pending device got the stop code hash")
 	}
 	send(protocol.TypeHeartbeat, protocol.Telemetry{CPUPercent: 24, MemPercent: 48, DiskPercent: 63, UptimeSeconds: 100})
 
@@ -238,8 +238,29 @@ func TestEnrollConnectApproveFlow(t *testing.T) {
 	if code != 200 || !approved.Approved || approved.RoomID == nil || !approved.Online {
 		t.Fatalf("approve: %d %+v", code, approved)
 	}
-	if w := readWelcome(); !w.Approved || w.DeviceName != "PC-023" {
-		t.Fatalf("welcome after approve: %+v", w)
+	var stop stopCode
+	h.do("GET", "/api/stop-code", nil, &stop)
+	if w := readWelcome(); !w.Approved || w.DeviceName != "PC-023" || stop.Code == "" || w.StopHash != auth.HashToken(stop.Code) {
+		t.Fatalf("welcome after approve: %+v, stop code %q", w, stop.Code)
+	}
+
+	// A new stop code reaches the connected agent.
+	if code := h.do("PUT", "/api/stop-code", stopCode{"bad"}, nil); code != 400 {
+		t.Fatalf("short stop code: %d", code)
+	}
+	if code := h.do("PUT", "/api/stop-code", stopCode{"exam-2026"}, &stop); code != 200 || stop.Code != "EXAM2026" {
+		t.Fatalf("change stop code: %d %q", code, stop.Code)
+	}
+	for { // approving also pushes commands
+		_, msg, err := aws.Read(ctx)
+		if err != nil {
+			t.Fatal("no welcome with the new stop code:", err)
+		}
+		env, _ := protocol.Decode(msg)
+		var w protocol.Welcome
+		if env.Type == protocol.TypeWelcome && env.DecodePayload(&w) == nil && w.StopHash == auth.HashToken("EXAM2026") {
+			break
+		}
 	}
 
 	// Agent disconnects → offline.
@@ -252,8 +273,11 @@ func TestEnrollConnectApproveFlow(t *testing.T) {
 	seen := map[string]bool{}
 	for _, e := range entries {
 		seen[e.Action] = true
+		if strings.Contains(e.Target+e.Detail, "EXAM2026") {
+			t.Errorf("audit shows the stop code: %+v", e)
+		}
 	}
-	for _, a := range []string{audit.ActionLogin, audit.ActionCreateRoom, audit.ActionDeviceRegistered, audit.ActionApproveDevice} {
+	for _, a := range []string{audit.ActionLogin, audit.ActionCreateRoom, audit.ActionChangeStopCode, audit.ActionDeviceRegistered, audit.ActionApproveDevice} {
 		if !seen[a] {
 			t.Errorf("audit missing %s (have %v)", a, seen)
 		}
@@ -274,6 +298,7 @@ func TestAgentWSSubprotocolAuth(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	id, token, _ := h.srv.Devices.Register(ctx, device.Registration{MachineID: "cb-1", Hostname: "chromebook", AgentType: "chromeos"})
+	h.srv.Devices.Update(ctx, id, "chromebook", nil, true)
 	wsURL := "ws" + strings.TrimPrefix(h.ts.URL, "http") + "/api/agent/ws"
 
 	cred := base64.RawURLEncoding.EncodeToString([]byte(id + ":" + token))
@@ -283,6 +308,12 @@ func TestAgentWSSubprotocolAuth(t *testing.T) {
 	}
 	if c.Subprotocol() != "proctornode" {
 		t.Fatalf("server selected %q; the credential entry must never be echoed", c.Subprotocol())
+	}
+	b, _ := protocol.Encode(protocol.TypeHello, "", protocol.Hello{ProtocolVersion: protocol.Version, AgentType: "chromeos"})
+	c.Write(ctx, websocket.MessageText, b)
+	_, msg, err := c.Read(ctx)
+	if err != nil || !strings.Contains(string(msg), protocol.TypeWelcome) || strings.Contains(string(msg), "stop_hash") {
+		t.Fatalf("want a welcome without the stop code hash for an approved browser agent: %s (%v)", msg, err)
 	}
 	c.CloseNow()
 
@@ -460,8 +491,8 @@ func TestOpenEnrollmentGuards(t *testing.T) {
 		t.Fatalf("unblocked machine: %d", code)
 	}
 
-	// Per-IP rate limit: 3 registrations so far, the limit is 10 per window.
-	for i := 0; i < 7; i++ {
+	// Per-IP rate limit: 3 registrations so far, the limit is 60 per window.
+	for i := 0; i < 57; i++ {
 		register("x" + strconv.Itoa(i))
 	}
 	if code := register("over"); code != http.StatusTooManyRequests {

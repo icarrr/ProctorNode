@@ -3,6 +3,7 @@ package tlspin
 import (
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -51,6 +52,32 @@ func TestConfigPinning(t *testing.T) {
 	err := get(Config(Fingerprint([]byte("other")), nil))
 	if err == nil || !errors.Is(err, ErrMismatch) {
 		t.Fatalf("mismatch: got %v", err)
+	}
+}
+
+func TestConfigPublicCA(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer ts.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(ts.Certificate())
+
+	get := func(roots *x509.CertPool, name string) error {
+		cfg := Config(PublicCA, func(string) { t.Error("must not trust on first use") })
+		cfg.RootCAs, cfg.ServerName = roots, name
+		resp, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: cfg}}).Get(ts.URL)
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+	if err := get(roots, "example.com"); err != nil {
+		t.Error("trusted CA:", err)
+	}
+	if get(roots, "wrong.test") == nil {
+		t.Error("wrong hostname accepted")
+	}
+	if get(x509.NewCertPool(), "example.com") == nil {
+		t.Error("untrusted certificate accepted")
 	}
 }
 

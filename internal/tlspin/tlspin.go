@@ -40,11 +40,20 @@ func Equal(a, b string) bool {
 // ErrMismatch is returned when the server presents a different certificate.
 var ErrMismatch = errors.New("console certificate does not match the pinned fingerprint")
 
+// PublicCA is stored in place of a fingerprint when the console sits behind a
+// public hostname (public_url, e.g. a Cloudflare Tunnel). That certificate
+// rotates, so it is checked against the system CAs and hostname, not pinned.
+const PublicCA = "public-ca"
+
 // Config returns a TLS config that accepts only the certificate whose
 // fingerprint is pin. If pin is empty, any certificate is accepted (trust on
 // first use) and onFirstUse is called with its fingerprint so the caller can
-// store it.
+// store it. PublicCA selects ordinary CA verification and never falls back to
+// trust on first use.
 func Config(pin string, onFirstUse func(fingerprint string)) *tls.Config {
+	if pin == PublicCA {
+		return &tls.Config{MinVersion: tls.VersionTLS12}
+	}
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		// Chain verification is replaced by the pin check below; the console

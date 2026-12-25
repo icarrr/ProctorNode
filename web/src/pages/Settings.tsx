@@ -39,13 +39,15 @@ export function Settings() {
               ))}
             </dd>
             <dt>Certificate fingerprint</dt>
-            <dd class="mono small break">{info.fingerprint || 'Plain HTTP (insecure dev mode) — no certificate'}</dd>
+            <dd class="mono small break">{info.fingerprint === PUBLIC_CA ? 'Public certificate (checked by hostname)' : info.fingerprint || 'Plain HTTP (insecure dev mode) — no certificate'}</dd>
           </dl>
         )}
-        <p class="hint">
-          Agents pin this fingerprint on enrollment, so a rogue console on the LAN cannot impersonate this one. The
-          setup commands below already include it.
-        </p>
+        {info?.fingerprint !== PUBLIC_CA && (
+          <p class="hint">
+            Agents pin this fingerprint on enrollment, so a rogue console on the LAN cannot impersonate this one. The
+            setup commands below already include it.
+          </p>
+        )}
       </section>
 
       <section class="card">
@@ -61,10 +63,11 @@ export function Settings() {
         <h2>Stop or remove an agent</h2>
         <p class="hint">
           Paste a line on the client: on Windows in PowerShell as Administrator, on Linux in a terminal. It asks for
-          the <strong>stop code</strong> on that device's page here. Both stop monitoring and unblock websites. The
+          the <strong>stop code</strong> below, which is the same for every device. Both stop monitoring and unblock websites. The
           lines are also on the public page, so you can copy them on the client without signing in. If the PC is locked, unlock it first. To lift only the exam rules, move the
           device out of the exam's room instead.
         </p>
+        <StopCode />
         <h3>Stop until the next restart: Windows</h3>
         <CopyBlock text={STOP_WINDOWS} />
         <h3>Stop until the next restart: Linux</h3>
@@ -90,12 +93,16 @@ export function Settings() {
   )
 }
 
+/** Sent instead of a fingerprint when this page is open on the console's public_url. */
+const PUBLIC_CA = 'public-ca'
+
 /** One-line client setup, plus the manual install as a fallback. */
 function SetupInstructions({ info, serverURL }: { info: ServerInfo; serverURL: string }) {
   const setup = info.setup
   const has = (os: string) => info.agent_platforms.some((p) => p.startsWith(os + '-'))
   const missing = ['linux', 'windows'].filter((os) => !has(os))
   const hasLegacy = has('windows7')
+  const isPublic = info.fingerprint === PUBLIC_CA
   const manual =
     `proctornode-agent install --server ${serverURL}` + (info.fingerprint ? ` --fingerprint ${info.fingerprint}` : '')
   return (
@@ -107,7 +114,7 @@ function SetupInstructions({ info, serverURL }: { info: ServerInfo; serverURL: s
           <h3>Windows (PowerShell as Administrator)</h3>
           <CopyBlock text={setup.windows} />
           <p class="hint">
-            The commands use <code>{setup.url}</code> and only trust this console's certificate. If clients reach the
+            The commands use <code>{setup.url}</code>{isPublic ? '' : " and only trust this console's certificate"}. If clients reach the
             console by another address, change it in the command. Windows needs the built-in Windows PowerShell (2.0
             to 5.1), not PowerShell 7.
           </p>
@@ -124,7 +131,9 @@ function SetupInstructions({ info, serverURL }: { info: ServerInfo; serverURL: s
             </>
           ) : (
             <p class="hint">
-              {hasLegacy
+              {isPublic
+                ? 'No one-line setup through the public address.'
+                : hasLegacy
                 ? "Not available: the console's plain-HTTP listener (redirect_listen) is off."
                 : 'No windows7 agent build next to this console yet.'}{' '}
               Copy <code>proctornode-agent-windows7-&lt;arch&gt;.exe</code> to the PC and use the manual install below.
@@ -140,8 +149,8 @@ function SetupInstructions({ info, serverURL }: { info: ServerInfo; serverURL: s
               <CopyBlock text={setup.chromebook} />
               <p class="hint">
                 The page has a <strong>Download agent</strong> button and four short steps (extract, Developer mode, Load
-                unpacked). No Google Admin needed. Browser agents talk plain HTTP to the console, so their traffic is not
-                encrypted on the LAN, and a student can remove the extension (the device then shows as offline). For
+                unpacked). No Google Admin needed. {!isPublic && 'Browser agents talk plain HTTP to the console, so their traffic is not encrypted on the LAN. '}
+                A student can remove the extension (the device then shows as offline). For
                 school-managed Chromebooks, force-install it through Google Admin instead (see{' '}
                 <code>extension/README.md</code>).
               </p>
@@ -169,6 +178,63 @@ function SetupInstructions({ info, serverURL }: { info: ServerInfo; serverURL: s
           Omit <code>--server</code> to let the agent find this console by LAN discovery (UDP 8081).
         </p>
       </details>
+    </>
+  )
+}
+
+/** The code `proctornode-agent stop|uninstall` asks for, shared by all devices. */
+function StopCode() {
+  const [code, setCode] = useState('')
+  const [next, setNext] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    api.stopCode().then((r) => setCode(r.code), (err) => setError((err as Error).message))
+  }, [])
+  return (
+    <>
+      <h3>Stop code</h3>
+      {code && <CopyBlock text={code} />}
+      <form
+        class="toolbar"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          setBusy(true)
+          setSaved(false)
+          setError('')
+          try {
+            setCode((await api.setStopCode(next)).code)
+            setNext('')
+            setSaved(true)
+          } catch (err) {
+            setError((err as Error).message)
+          }
+          setBusy(false)
+        }}
+      >
+        <input
+          aria-label="New stop code"
+          placeholder="New stop code"
+          value={next}
+          onInput={(e) => setNext(e.currentTarget.value)}
+          required
+          autoComplete="off"
+        />
+        <button class="btn btn-primary" disabled={busy}>
+          Change code
+        </button>
+        {saved && <span role="status">Stop code changed.</span>}
+        {error && (
+          <span class="error" role="alert">
+            {error}
+          </span>
+        )}
+      </form>
+      <p class="hint">
+        8 to 32 letters and digits; upper or lower case, spaces and dashes don't matter. Online devices get a new code
+        right away. A device that is offline keeps asking for the old one until it connects again.
+      </p>
     </>
   )
 }

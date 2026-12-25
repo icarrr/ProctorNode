@@ -88,7 +88,9 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 		Fingerprint: s.Info.Fingerprint, Pin: s.Info.SPKIPin,
 		Hashes: map[string]string{}, LegacyHashes: map[string]string{},
 	}
-	if data.Fingerprint != "" {
+	if s.isPublic(r) {
+		data.Server, data.Fingerprint, data.Pin = s.Info.PublicURL, tlspin.PublicCA, ""
+	} else if data.Fingerprint != "" {
 		data.FingerprintHex = tlspin.Hex(data.Fingerprint)
 	}
 	for _, p := range AgentPlatforms {
@@ -103,7 +105,7 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.Audit.Record(r.Context(), audit.ActorSystem, audit.ActionInstallScript, goos,
-		"ip="+clientIP(r), "")
+		"ip="+s.clientIP(r), "")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := installTmpl.ExecuteTemplate(w, tmpl, data); err != nil {

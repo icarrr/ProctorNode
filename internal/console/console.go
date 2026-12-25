@@ -171,7 +171,7 @@ func (a *App) Serve(ctx context.Context, opt ServeOptions) error {
 		}
 		return urls
 	}
-	info := server.Info{Version: server.Version, Fingerprint: fingerprint, SPKIPin: spkiPin, URLs: liveURLs()}
+	info := server.Info{Version: server.Version, Fingerprint: fingerprint, SPKIPin: spkiPin, URLs: liveURLs(), PublicURL: cfg.PublicURL}
 
 	// Plain-HTTP listener: unmanaged Chromebooks connect to it, because a
 	// browser cannot pin the self-signed certificate (see server.PlainHandler).

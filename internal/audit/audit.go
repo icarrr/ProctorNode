@@ -28,6 +28,7 @@ const (
 	ActionChangePassword   = "CHANGE_PASSWORD"
 	ActionRenameUser       = "RENAME_USER"
 	ActionResetPassword    = "RESET_PASSWORD"
+	ActionChangeStopCode   = "CHANGE_STOP_CODE"
 	ActionRestartDevice    = "RESTART_DEVICE"
 	ActionShutdownDevice   = "SHUTDOWN_DEVICE"
 	ActionUploadFile       = "UPLOAD_FILE"

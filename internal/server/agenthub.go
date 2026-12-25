@@ -86,13 +86,24 @@ func (h *agentHub) send(ctx context.Context, id, typ string, v any) error {
 	return c.Write(ctx, websocket.MessageText, b)
 }
 
-func (h *agentHub) sendWelcome(ctx context.Context, d device.Device) {
-	h.send(ctx, d.ID, protocol.TypeWelcome, protocol.Welcome{
+func (s *Server) sendWelcome(ctx context.Context, d device.Device) {
+	w := protocol.Welcome{
 		DeviceName:        d.Name,
 		Approved:          d.Approved,
 		HeartbeatInterval: int(HeartbeatInterval.Seconds()),
-		StopHash:          auth.HashToken(d.StopCode),
-	})
+	}
+	// The code is the same on every device and its hash can be cracked offline, so
+	// not to pending machines (anyone can register) or browser agents (a student
+	// can inspect them, and they have no stop command).
+	if d.Approved && d.AgentType == "native" {
+		code, err := s.Devices.StopCode(ctx)
+		if err != nil {
+			s.Log.Error("load stop code", "err", err) // the agent keeps the hash it has
+		} else {
+			w.StopHash = auth.HashToken(code)
+		}
+	}
+	s.agents.send(ctx, d.ID, protocol.TypeWelcome, w)
 }
 
 // Registration ----------------------------------------------------------------
@@ -115,7 +126,7 @@ type registerResponse struct {
 }
 
 func (s *Server) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	// Every attempt counts toward the per-IP limit, not just failures:
 	// the endpoint is open, so this is what keeps one host from flooding it.
 	if ok, wait := s.registerLimit.Allowed(ip); !ok {
@@ -198,14 +209,14 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusProtocolError, "expected hello")
 		return
 	}
-	if err := s.Devices.UpdateFromHello(ctx, d.ID, hello, clientIP(r)); err != nil {
+	if err := s.Devices.UpdateFromHello(ctx, d.ID, hello, s.clientIP(r)); err != nil {
 		log.Error("store hello", "err", err)
 	}
 
 	s.agents.add(d.ID, c)
 	s.Registry.Connected(d.ID)
-	s.agents.sendWelcome(ctx, d)
-	log.Info("agent connected", "ip", clientIP(r), "version", hello.AgentVersion)
+	s.sendWelcome(ctx, d)
+	log.Info("agent connected", "ip", s.clientIP(r), "version", hello.AgentVersion)
 	if d.Approved {
 		s.resendPending(d.ID)
 		s.pushLockState(d, hello.Capabilities)

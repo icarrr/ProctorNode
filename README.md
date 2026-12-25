@@ -336,6 +336,7 @@ on first start, and changes take effect after a restart.
 | `listen` | `:8443` | Main address: HTTPS, or HTTP with `insecure_dev` |
 | `redirect_listen` | `:8080` | Plain-HTTP listener that redirects to HTTPS; empty disables it |
 | `insecure_dev` | `false` | Serve plain HTTP without TLS (development only) |
+| `public_url` | none | `https://` address of a Cloudflare Tunnel in front of the console, without port or path (see [Cloudflare Tunnel](#cloudflare-tunnel)) |
 | `discovery_port` | `8081` | UDP port for LAN discovery beacons; `0` disables discovery |
 | `log_level` | `info` | `info` or `debug` |
 | `agents_dir` | directory of the console executable | agent binaries served to the one-line setup (`proctornode-agent-<os>-<arch>[.exe]`) |
@@ -367,8 +368,8 @@ Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect to HTTPS, plus Chromebook se
   or run `proctornode-agent install …` by hand. It registers a Windows service or
   a systemd unit. Other commands: `uninstall`, `start`, `stop`, `status`, and `run` (foreground).
 - **Stop or remove an agent:** paste a line from **Settings → Stop or remove an agent** on the client, or from
-  the console's public page (`/#stop`, no sign-in). It asks for the **stop code** on that device's page in the console;
-  each device has its own. Unlock the PC first if it is locked. On Windows (PowerShell as Administrator) the remove line is:
+  the console's public page (`/#stop`, no sign-in). It asks for the **stop code** shown in **Settings**, which is
+  the same for every device; any operator can change it there (offline devices keep the old one until they reconnect). Unlock the PC first if it is locked. On Windows (PowerShell as Administrator) the remove line is:
 
   ```powershell
   & "$env:ProgramFiles\ProctorNode\proctornode-agent.exe" uninstall; if($?){Start-Sleep 2; Remove-Item -Recurse -Force "$env:ProgramFiles\ProctorNode","$env:ProgramData\ProctorNode"}
@@ -400,6 +401,39 @@ Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect to HTTPS, plus Chromebook se
   lets `build.sh` reach `../internal`. Pushes to `main` also deploy through the Vercel Git integration, which
   needs the project's Root Directory set to `site`.
 
+### Cloudflare Tunnel
+
+For operators or clients outside the console's LAN. Run `cloudflared` **on the console PC**: the console
+only believes the visitor IP Cloudflare reports when the request comes from its own machine.
+
+1. In the console's `config.yaml`, set `public_url: https://proctor.example.com` and restart the console.
+2. In `cloudflared`'s `config.yml`, add this above the final `http_status:404` rule. Don't set `httpHostHeader`:
+   the console needs the original hostname.
+
+   ```yaml
+   - hostname: proctor.example.com
+     service: https://localhost:8443
+     originRequest:
+       noTLSVerify: true   # the console's own certificate is self-signed; this hop stays on the PC
+   ```
+
+3. Turn on **Always Use HTTPS** for the domain, and put Cloudflare Access in front: *Allow* your operators on the
+   whole hostname, and *Bypass* `/api/agent/*`, `/install/*`, `/brand/*`, `/chromebook`, `/browser` and `/chrome`,
+   because agents can't sign in to Access. Bypassed paths are open to the internet: new devices still wait for
+   approval, but a stranger could fill the waiting list.
+4. Open **Settings → Add devices** at the public address and use the setup lines shown there. A client moved from the LAN
+   address needs its setup line re-run and a new approval; it stays the same device.
+
+Agents set up this way (`--fingerprint public-ca`) check the public certificate like a browser does, because
+Cloudflare replaces it regularly. Agents on the LAN keep the pinned certificate.
+
+Limits:
+- If the internet drops, the console loses those agents until it returns. They keep their last lock and exam policy.
+- Cloudflare limits uploads to 100 MB per request on Free and Pro; upload bigger files from the LAN address.
+- Screens use the upload bandwidth of both the client site and the console. Try the Screen Wall with your real
+  number of PCs before an exam.
+- Windows 7 has no one-line setup through the tunnel; use the manual install.
+
 ## Operations
 
 - **Logs:**
@@ -430,7 +464,7 @@ Network ports: TCP 8443 (HTTPS), TCP 8080 (redirect to HTTPS, plus Chromebook se
 - **Enrollment:** open: any machine that can reach the console may register, with no token. A new
   device can do nothing until an operator approves it. If a known machine registers again, its
   device token is replaced and it needs approval again, so a copied machine id can't take over an
-  approved device. Registration is limited to 10 per 5 minutes per IP, and at most 500 devices
+  approved device. Registration is limited to 60 per 5 minutes per IP, and at most 500 devices
   may wait for approval. Rejecting a device blocks its machine id. Device tokens are stored only as hashes.
 - **Operators:** passwords use bcrypt. The session cookie is `HttpOnly` and `SameSite=Strict`, and
   requests that change data must come from the console's own origin with a JSON or binary body.

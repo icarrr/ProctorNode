@@ -67,7 +67,14 @@ func (s *Server) handleLanding(w http.ResponseWriter, r *http.Request) {
 	}
 	// Commands point at the address this visitor used, which is the one
 	// that is reachable from their network.
-	if validHost.MatchString(r.Host) {
+	if s.isPublic(r) {
+		d.Address, d.Fingerprint = s.Info.PublicURL, "" // agents verify the public certificate instead
+		if s.ExtensionFS != nil {
+			d.Chromebook = d.Address + "/chromebook"
+		}
+		c := BuildSetupCommands(d.Address, "", "")
+		d.Setup = &c
+	} else if validHost.MatchString(r.Host) {
 		scheme := "http"
 		if r.TLS != nil {
 			scheme = "https"

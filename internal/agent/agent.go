@@ -172,7 +172,8 @@ var relocateWait = 10 * time.Second
 // id, token and pin, so it reconnects as the same approved device.
 func (a *Agent) relocate(ctx context.Context) bool {
 	st, err := a.Store.Load()
-	if err != nil || a.DiscoveryPort <= 0 || st.ServerURL == "" || st.Fingerprint == "" {
+	if err != nil || a.DiscoveryPort <= 0 || st.ServerURL == "" || st.Fingerprint == "" ||
+		st.Fingerprint == tlspin.PublicCA { // a public hostname never moves to a LAN address
 		return false
 	}
 	dctx, cancel := context.WithTimeout(ctx, relocateWait)

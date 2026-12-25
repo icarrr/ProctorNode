@@ -33,13 +33,14 @@ Usage:
   proctornode-agent install [flags]    save settings and install as a system service
   proctornode-agent uninstall          remove the system service
   proctornode-agent start|stop|status  control the installed service
-                                       (stop and uninstall ask for the device's stop code)
+                                       (stop and uninstall ask for the console's stop code)
   proctornode-agent selftest [--input] check lock, screen capture and input on this desktop
   proctornode-agent version
 
 Flags:
   --server URL          console URL, e.g. https://192.168.10.10:8443 (omit to use LAN discovery)
-  --fingerprint FP      console certificate fingerprint (recommended; otherwise trusted on first use)
+  --fingerprint FP      console certificate fingerprint (recommended; otherwise trusted on first use),
+                        or "public-ca" when --server is the console's public_url
   --data-dir DIR        state directory (default %s)
   --files-dir DIR       where received files are saved (default: Public Documents\ProctorNode on
                         Windows, /var/lib/proctornode/files on Linux)
@@ -215,7 +216,7 @@ func run(args []string) error {
 	return fmt.Errorf("unknown command %q", cmd)
 }
 
-// checkStopCode asks for the code the console shows operators for this device.
+// checkStopCode asks for the code the console shows operators in Settings.
 // It keeps users from stopping the agent with its own command; someone with
 // administrator rights can still stop the service through the OS.
 func checkStopCode(dataDir string) error {
@@ -237,10 +238,10 @@ func checkStopCode(dataDir string) error {
 	if len(need) == 0 {
 		return nil
 	}
-	fmt.Fprint(os.Stderr, "Stop code (ask the operator; it is on this device's page in the console): ")
+	fmt.Fprint(os.Stderr, "Stop code (ask the operator; it is in the console under Settings): ")
 	var code string
 	if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {
-		b, err := term.ReadPassword(fd) // hidden: the code stays valid for this PC
+		b, err := term.ReadPassword(fd) // hidden: the code works on every PC
 		fmt.Fprintln(os.Stderr)
 		if err != nil {
 			return err

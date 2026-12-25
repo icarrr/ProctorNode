@@ -72,7 +72,7 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   with no token. It lands **pending** and can do nothing until an operator approves it. Approval is the
   gate. Why: the user wanted the setup to be just "curl the installer". The token added a create-and-copy step
   per room and protected nothing the approval step doesn't. Guards on the now-open endpoint:
-  - **10 registrations / 5 min per IP**: every attempt counts, using `auth.Throttle`; over the limit → 429.
+  - **60 registrations / 5 min per IP** (was 10; a lab behind one NAT shares an IP): every attempt counts, using `auth.Throttle`; over the limit → 429.
   - **`device.MaxPending` = 500**: a new machine over the cap gets 503; known machines still re-register.
   - **Block list** (`blocked_machines`, migration 0005): Reject or Remove+block deletes the device and
     blocks its `machine_id` (403 on register). Unblock is in Settings. This replaces "revoke the token
@@ -450,9 +450,13 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
     address bar, which also sees half-typed text. Known gap: only the active tab, and only if it stays about a second.
     Seen working on a real Windows 11 PC.
   - Limits: open tabs stay until the next load, Firefox and Linux are not covered.
-- **Stop code (2026-12-25):** the user wanted stop/remove lines on the public page that non-operators can't use. Each
-  device has a random code (`devices.stop_code`, operators only); the agent gets its SHA-256 in `Welcome` and checks it
-  offline, so it works while the console is down. Typed at a prompt, not part of the line, so the line is the same for all.
+- **Stop code (2026-12-25):** the user wanted stop/remove lines on the public page that non-operators can't use. One
+  code for all devices, changed in Settings (`settings.stop_code`, migration 0009); it replaced per-device codes the
+  same day at the user's request. It starts random. The agent gets its SHA-256 in `Welcome` and checks it offline, so
+  it works while the console is down, and an offline PC keeps the old code until it reconnects.
+  - The hash goes only to **approved native** agents: it is shared and can be cracked offline, while anyone can
+    register and a student can inspect the browser extension. So a new pending PC stops without a code.
+  - Typed at a prompt, not part of the line, so the line is the same for all.
   - It can't stop an administrator (`Stop-Service`); the answer to that is standard accounts for students.
   - Installers replace an old agent through the OS service manager, because `uninstall` now asks for the code.
   - The hash is dropped when the console rejects the device, but **not** when `--server` or `--fingerprint` changes:
@@ -530,6 +534,18 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   costs: one TLS write syscall per tile per viewer, and full-frame bursts. All agents get `screen.start` at the same
   moment, so their 10 s full frames line up and most likely overflow the 512-message viewer queue (inferred
   from about 20 lag keyframes in 60 s, roughly one per socket per burst; not measured directly).
+
+## Cloudflare Tunnel (2026-12-25)
+- **Decision:** operators **and** agents may reach the console through a tunnel, set by `public_url`.
+- **Trust:** the edge certificate rotates, so it can't be pinned. Agents store `public-ca` in the fingerprint field
+  (`tlspin.PublicCA`) and use normal CA + hostname checks. It is explicit, never a fallback from pinning or trust
+  on first use, and it skips the LAN beacon search. LAN agents are unchanged.
+- **The request's Host decides** what setup lines show: the public host gets unpinned HTTPS lines, any other host
+  gets the pinned ones.
+- **`CF-Connecting-IP`** is trusted only for the public host from a loopback peer, so `cloudflared` must run on the
+  console PC.
+- **Not tuned yet:** stream quality and the 2048-message viewer queue, which can lag by seconds on a slow link.
+  Measure through a real tunnel first.
 
 ## Deferred (with reason)
 - H.264/VP8: needs CGO. JPEG tiles are enough on a LAN.

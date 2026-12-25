@@ -65,3 +65,17 @@ func TestInitialPasswordFileLifecycle(t *testing.T) {
 		t.Fatal("stale password file not removed")
 	}
 }
+
+func TestPublicURLConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for in, want := range map[string]string{
+		"https://p.example.com": "https://p.example.com", "https://p.example.com/": "https://p.example.com",
+		"http://p.example.com": "", "https://p.example.com/x": "", "https://p.example.com:8443": "", "p.example.com": "", "https://a'b": "",
+	} {
+		os.WriteFile(path, []byte("public_url: \""+in+"\"\n"), 0o600)
+		cfg, err := LoadConfig(path)
+		if (err == nil) != (want != "") || (err == nil && cfg.PublicURL != want) {
+			t.Errorf("%s: %q, %v", in, cfg.PublicURL, err)
+		}
+	}
+}

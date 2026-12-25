@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ var (
 	ErrBlocked = errors.New("this machine is blocked by an operator")
 	// ErrTooManyPending: the pending queue is full, so a new machine may not register.
 	ErrTooManyPending = errors.New("too many devices awaiting approval; approve or reject some first")
+	ErrBadStopCode    = errors.New("the stop code must be 8 to 32 letters and digits")
 )
 
 // MaxPending caps unapproved devices. Enrollment is open to the LAN, so this
@@ -49,7 +51,6 @@ type Device struct {
 	LockDesired  bool                  `json:"lock_desired"`
 	LockMessage  string                `json:"lock_message"`
 	KeepAwake    bool                  `json:"keep_awake"` // desired: hold off sleep and dimming
-	StopCode     string                `json:"stop_code"`  // operators only: `proctornode-agent stop|uninstall` asks for it
 
 	// Live fields (not stored).
 	Online      bool                `json:"online"`
@@ -89,13 +90,13 @@ type Store struct {
 func NewStore(db *sql.DB) *Store { return &Store{DB: db, Now: time.Now} }
 
 const deviceCols = `id, name, hostname, os, os_version, arch, agent_type, agent_version, ip,
-	capabilities, approved, room_id, last_seen, created_at, lock_desired, lock_message, keep_awake, agent_sha256, stop_code`
+	capabilities, approved, room_id, last_seen, created_at, lock_desired, lock_message, keep_awake, agent_sha256`
 
 func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 	var d Device
 	var caps string
 	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.OS, &d.OSVersion, &d.Arch, &d.AgentType,
-		&d.AgentVersion, &d.IP, &caps, &d.Approved, &d.RoomID, &d.LastSeen, &d.CreatedAt, &d.LockDesired, &d.LockMessage, &d.KeepAwake, &d.AgentSHA256, &d.StopCode)
+		&d.AgentVersion, &d.IP, &caps, &d.Approved, &d.RoomID, &d.LastSeen, &d.CreatedAt, &d.LockDesired, &d.LockMessage, &d.KeepAwake, &d.AgentSHA256)
 	if err != nil {
 		return d, err
 	}
@@ -150,8 +151,8 @@ func (s *Store) Register(ctx context.Context, r Registration) (id, token string,
 			name = id
 		}
 		_, err = s.DB.ExecContext(ctx, `
-			INSERT INTO devices(id, machine_id, token_hash, name, hostname, os, os_version, arch, agent_type, ip, created_at, stop_code)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, hex(randomblob(4)))`,
+			INSERT INTO devices(id, machine_id, token_hash, name, hostname, os, os_version, arch, agent_type, ip, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, r.MachineID, auth.HashToken(token), name, r.Hostname, r.OS, r.OSVersion, r.Arch, r.AgentType, r.IP, now)
 	case err == nil:
 		_, err = s.DB.ExecContext(ctx, `
@@ -163,6 +164,26 @@ func (s *Store) Register(ctx context.Context, r Registration) (id, token string,
 		return "", "", fmt.Errorf("register device: %w", err)
 	}
 	return id, token, nil
+}
+
+var stopCodeRE = regexp.MustCompile(`^[A-Z0-9]{8,32}$`)
+
+// StopCode returns the code that `proctornode-agent stop` and `uninstall` ask
+// for, the same on every device. Only operators may see it.
+func (s *Store) StopCode(ctx context.Context) (string, error) {
+	var code string
+	err := s.DB.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = 'stop_code'").Scan(&code)
+	return code, err
+}
+
+// SetStopCode replaces the stop code and returns it as stored.
+func (s *Store) SetStopCode(ctx context.Context, code string) (string, error) {
+	code = auth.NormalizeStopCode(code)
+	if !stopCodeRE.MatchString(code) {
+		return "", ErrBadStopCode
+	}
+	_, err := s.DB.ExecContext(ctx, "UPDATE settings SET value = ? WHERE key = 'stop_code'", code)
+	return code, err
 }
 
 func newDeviceID() string {

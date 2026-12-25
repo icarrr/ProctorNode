@@ -172,7 +172,7 @@
       <div class="section-head">
         <span class="kicker">Set up a device</span>
         <h2>Add a computer to this console</h2>
-        <p>Run the line for your system on the client. The commands below point at <span class="mono">{{.Address}}</span> and only trust this console's certificate.</p>
+        <p>Run the line for your system on the client. The commands below point at <span class="mono">{{.Address}}</span>{{if .Fingerprint}} and only trust this console's certificate{{end}}.</p>
       </div>
       <div class="setup">
         {{if .Missing}}
@@ -236,7 +236,7 @@
       <div class="section-head">
         <span class="kicker">Stop a device</span>
         <h2>Stop or remove an agent</h2>
-        <p>Run the line on the client. It asks for that device's <strong>stop code</strong>, which only an operator can see in the console. Exam files already received stay on the PC.</p>
+        <p>Run the line on the client. It asks for the <strong>stop code</strong>, which only an operator can see in the console. Exam files already received stay on the PC.</p>
       </div>
       <div class="setup">
         <article class="card">

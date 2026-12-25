@@ -76,6 +76,8 @@ type Info struct {
 	Fingerprint string   `json:"fingerprint"` // SHA-256 of the TLS cert, "" when plain HTTP
 	SPKIPin     string   `json:"spki_pin"`    // base64 SHA-256 of the cert's public key (curl --pinnedpubkey)
 	URLs        []string `json:"urls"`
+	// PublicURL is the console's Cloudflare Tunnel address ("" = none).
+	PublicURL string `json:"-"`
 	// AgentPlatforms lists agent builds available for one-line setup; filled per request.
 	AgentPlatforms []string `json:"agent_platforms"`
 	// PlainPort is the plain-HTTP listener serving Chromebook setup (0 = none).
@@ -106,7 +108,8 @@ func New(s Server) *Server {
 	srv.screens = newScreenState()
 	srv.policies = &policyAcks{}
 	srv.throttle = auth.NewThrottle()
-	srv.registerLimit = &auth.Throttle{Max: 10, Window: 5 * time.Minute, Lockout: 5 * time.Minute, Now: time.Now}
+	// 60: a whole lab behind one NAT shares an address.
+	srv.registerLimit = &auth.Throttle{Max: 60, Window: 5 * time.Minute, Lockout: 5 * time.Minute, Now: time.Now}
 	srv.hashes = &agentHashes{m: map[string]hashEntry{}}
 	srv.zips = &zipCache{m: map[string][]byte{}}
 	srv.extVersion = &extVersionCache{}
@@ -154,6 +157,8 @@ func (s *Server) Handler() http.Handler {
 	op := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(h)) }
 	op("GET /api/me", s.handleMe)
 	op("GET /api/server-info", s.handleServerInfo)
+	op("GET /api/stop-code", s.handleGetStopCode)
+	op("PUT /api/stop-code", s.handleSetStopCode)
 	op("POST /api/me/password", s.handleChangePassword)
 	op("GET /api/users", s.handleListUsers)
 	op("POST /api/users", s.handleCreateUser)
@@ -308,7 +313,7 @@ func (s *Server) storeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, device.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, device.ErrNameRequired):
+	case errors.Is(err, device.ErrNameRequired), errors.Is(err, device.ErrBadStopCode):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, device.ErrNameTaken):
 		writeError(w, http.StatusConflict, err.Error())
@@ -318,10 +323,23 @@ func (s *Server) storeError(w http.ResponseWriter, err error) {
 	}
 }
 
-func clientIP(r *http.Request) string {
+// isPublic reports whether the request was made to the public_url host.
+func (s *Server) isPublic(r *http.Request) bool {
+	return s.Info.PublicURL != "" && strings.EqualFold("https://"+r.Host, s.Info.PublicURL)
+}
+
+// clientIP is the peer address. Tunnel requests all come from cloudflared on
+// this machine, so for those it is the address Cloudflare reports. Any other
+// peer could forge the header.
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
+	}
+	if s.isPublic(r) && net.ParseIP(host).IsLoopback() {
+		if ip := net.ParseIP(r.Header.Get("CF-Connecting-IP")); ip != nil {
+			return ip.String()
+		}
 	}
 	return host
 }

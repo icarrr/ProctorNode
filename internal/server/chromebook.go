@@ -92,8 +92,12 @@ func chromebookZip(files fs.FS, server string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// plainServerURL is the plain-HTTP console URL as this request reached it.
-func plainServerURL(r *http.Request) (string, bool) {
+// extensionServerURL is the console URL the extension must use: public_url
+// when asked through the tunnel, else plain HTTP as this request reached it.
+func (s *Server) extensionServerURL(r *http.Request) (string, bool) {
+	if s.isPublic(r) {
+		return s.Info.PublicURL, true
+	}
 	if !validHost.MatchString(r.Host) {
 		return "", false
 	}
@@ -104,7 +108,7 @@ func plainServerURL(r *http.Request) (string, bool) {
 // HTTPS to the plain-HTTP listener, whose address the extension must use.
 // It reports whether it handled the request.
 func (s *Server) toPlainListener(w http.ResponseWriter, r *http.Request) bool {
-	if r.TLS == nil {
+	if r.TLS == nil || s.isPublic(r) {
 		return false
 	}
 	if s.Info.PlainPort == 0 || !validHost.MatchString(r.Host) {
@@ -171,7 +175,7 @@ func (s *Server) chromebookBundle(w http.ResponseWriter, r *http.Request, kind s
 		http.Error(w, "this console has no Chromebook agent built in\n", http.StatusNotFound)
 		return nil, false
 	}
-	server, ok := plainServerURL(r)
+	server, ok := s.extensionServerURL(r)
 	if !ok {
 		http.Error(w, "invalid Host header\n", http.StatusBadRequest)
 		return nil, false
@@ -194,7 +198,7 @@ func (s *Server) chromebookBundle(w http.ResponseWriter, r *http.Request, kind s
 		s.zips.m[key] = b
 		s.zips.mu.Unlock()
 	}
-	s.Audit.Record(r.Context(), audit.ActorSystem, audit.ActionInstallScript, "chromebook "+kind, "ip="+clientIP(r), "")
+	s.Audit.Record(r.Context(), audit.ActorSystem, audit.ActionInstallScript, "chromebook "+kind, "ip="+s.clientIP(r), "")
 	return b, true
 }
 
@@ -259,7 +263,7 @@ func (s *Server) handleChromebookPage(w http.ResponseWriter, r *http.Request) {
 	if s.toPlainListener(w, r) {
 		return
 	}
-	server, ok := plainServerURL(r)
+	server, ok := s.extensionServerURL(r)
 	if !ok {
 		http.Error(w, "invalid Host header\n", http.StatusBadRequest)
 		return

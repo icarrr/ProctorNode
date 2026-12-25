@@ -126,14 +126,6 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
             <dd>
               {d.agent_type} {d.agent_version} <UpdateBadge device={d} />
             </dd>
-            {d.agent_type === 'native' && (
-              <>
-                <dt>Stop code</dt>
-                <dd class="mono" title="Type this on the PC when stopping or removing its agent">
-                  {d.stop_code.slice(0, 4)}-{d.stop_code.slice(4)}
-                </dd>
-              </>
-            )}
             <dt>Registered</dt>
             <dd>{formatTime(d.created_at)}</dd>
             <dt>Device ID</dt>
