@@ -3,7 +3,8 @@ import { api } from '../api'
 import { live, useLive } from '../live'
 import { formatAgo, formatTime, formatUptime, isBrowserAgent, osLabel } from '../format'
 import type { Capabilities } from '../types'
-import { Confirm, DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, UpdateBadge } from '../components/ui'
+import { DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, UpdateBadge } from '../components/ui'
+import { RemoveDialog } from '../components/RemoveDialog'
 import { ActionsTab, ProcessesTab } from './DeviceTabs'
 import { TransferList } from '../components/files'
 import { ScreenTab } from './ScreenTab'
@@ -31,7 +32,6 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
   const { devices, rooms, loaded } = useLive()
   const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState(false)
-  const [blockOnRemove, setBlockOnRemove] = useState(true)
   const d = devices.get(id)
 
   if (!d) {
@@ -163,27 +163,7 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
         </Modal>
       )}
       {removing && (
-        <Confirm
-          title={`Remove ${d.name}?`}
-          message={
-            <>
-              The device's credentials are revoked and it disappears from the console. Without blocking, its agent
-              registers again as a new device waiting for approval. This does not uninstall the agent: for that, use the
-              line in Settings → Stop or remove an agent.
-              <label class="radio" style={{ marginTop: ".75rem" }}>
-                <input type="checkbox" checked={blockOnRemove} onChange={(e) => setBlockOnRemove(e.currentTarget.checked)} />{' '}
-                Also block this machine (unblock later in Settings)
-              </label>
-            </>
-          }
-          confirmLabel="Remove device"
-          onClose={() => setRemoving(false)}
-          onConfirm={async () => {
-            await (blockOnRemove ? api.blockDevice(d.id) : api.deleteDevice(d.id))
-            live.remove(d.id)
-            location.hash = '#/'
-          }}
-        />
+        <RemoveDialog devices={[d]} onClose={() => setRemoving(false)} onRemoved={() => (location.hash = '#/')} />
       )}
     </div>
   )

@@ -278,6 +278,21 @@ about a minute. Settings → Add devices always shows the current address, so co
 after a change. To avoid the problem altogether, give the console PC a DHCP reservation or a
 static IP.
 
+### Removing devices
+
+Tick the devices on the Dashboard (or a whole room) and click **Remove**. Offline devices can be removed too.
+**Also block** is on by default; untick it if the machine should be able to register again. Removing a device
+does not uninstall its agent (see [Operations](#operations)).
+
+### Installing the console as an app
+
+In Chrome or Edge, open the console and choose **Install ProctorNode** from the address bar or menu; on iPhone and
+iPad use **Share → Add to Home Screen**. It opens in its own window and still needs a connection to the console.
+
+Chrome and Edge offer this only when the browser trusts the certificate: through a
+[Cloudflare Tunnel](#cloudflare-tunnel), or on a device where the console's certificate is trusted. An address that
+shows a certificate warning can't be installed.
+
 ### Updating agents
 
 Agents update themselves from the console, so a new release doesn't need a visit to every PC.

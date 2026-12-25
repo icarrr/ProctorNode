@@ -5,6 +5,7 @@ import { byName, formatAgo, osLabel } from '../format'
 import type { Device, Room } from '../types'
 import { Confirm, DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, UpdateBadge, ViolationBadge } from '../components/ui'
 import { BulkBar } from '../components/BulkBar'
+import { RemoveDialog } from '../components/RemoveDialog'
 import { ActionDialog, type ActionDef } from '../actions'
 import { SendFileDialog } from '../components/files'
 import { uploadFile } from '../api'
@@ -16,6 +17,7 @@ export function Dashboard() {
   const [roomFilter, setRoomFilter] = useState<string>('all')
   const [approving, setApproving] = useState<Device | null>(null)
   const [rejecting, setRejecting] = useState<Device | null>(null)
+  const [removing, setRemoving] = useState<Device[] | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [running, setRunning] = useState<ActionDef | null>(null)
   const [sendingFile, setSendingFile] = useState<{ file?: FileItem; deviceIds?: string[]; roomId?: number } | null>(null)
@@ -198,6 +200,7 @@ export function Dashboard() {
           selected={selectedDevices}
           onAction={setRunning}
           onSendFile={() => setSendingFile({ deviceIds: selectedDevices.map((d) => d.id) })}
+          onRemove={() => setRemoving(selectedDevices)}
           onClear={() => setSelected(new Set())}
         />
       )}
@@ -207,6 +210,7 @@ export function Dashboard() {
         <ActionDialog action={running} devices={selectedDevices} onClose={() => setRunning(null)} />
       )}
 
+      {removing && <RemoveDialog devices={removing} onClose={() => setRemoving(null)} />}
       {rejecting && (
         <Confirm
           title={`Reject ${rejecting.hostname || rejecting.name}?`}

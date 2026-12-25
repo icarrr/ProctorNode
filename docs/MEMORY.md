@@ -547,6 +547,15 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - **Not tuned yet:** stream quality and the 2048-message viewer queue, which can lag by seconds on a slow link.
   Measure through a real tunnel first.
 
+## Installable web app and bulk remove (2026-12-26)
+- **Install only, no service worker (user's choice):** the console is useless offline, and a cached UI could outlive
+  a console update. Browsers offer install only with a trusted certificate (tunnel or trusted `console.crt`).
+- `start_url` is `/login`, not `/`: `/` shows the landing page to anyone signed out.
+- The manifest and icons are in `/brand/`, which the tunnel setup already bypasses in Cloudflare Access; browsers fetch
+  manifests without cookies. It is named `.json` because Go has no built-in type for `.webmanifest`.
+- **Bulk remove loops over the single-device endpoints** in the browser (`RemoveDialog`), so audit, disconnect and
+  broadcast stay per device. Approved devices only; pending ones are still rejected one by one.
+
 ## Deferred (with reason)
 - H.264/VP8: needs CGO. JPEG tiles are enough on a LAN.
 - macOS agent: needs CGO and TCC permission prompts; not a target.

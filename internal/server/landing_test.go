@@ -72,6 +72,11 @@ func TestLandingPage(t *testing.T) {
 		"/brand/logo.svg":                  "image/svg+xml",
 		"/brand/icons.svg":                 "image/svg+xml",
 		"/brand/fonts/InterVariable.woff2": "font/woff2",
+		"/brand/manifest.json":             "application/json",
+		"/brand/icon-192.png":              "image/png",
+		"/brand/icon-512.png":              "image/png",
+		"/brand/icon-maskable-512.png":     "image/png",
+		"/brand/apple-touch-icon.png":      "image/png",
 	} {
 		resp, _ := get(http.DefaultClient, path)
 		if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Type"), ctype) {
