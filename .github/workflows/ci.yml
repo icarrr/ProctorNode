@@ -71,9 +71,8 @@ jobs:
   desktop-windows:
     name: Real Windows desktop tests
     runs-on: windows-latest
-    # GitHub's Windows runners normally have an interactive desktop; if the
-    # runner image ever lacks one, these tests fail without a code problem.
-    continue-on-error: true
+    env:
+      CGO_ENABLED: '0' # the runner ships gcc; Windows builds stay CGO-free
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

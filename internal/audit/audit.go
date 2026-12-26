@@ -28,6 +28,7 @@ const (
 	ActionChangePassword   = "CHANGE_PASSWORD"
 	ActionRenameUser       = "RENAME_USER"
 	ActionResetPassword    = "RESET_PASSWORD"
+	ActionSetRole          = "SET_ROLE"
 	ActionChangeStopCode   = "CHANGE_STOP_CODE"
 	ActionRestartDevice    = "RESTART_DEVICE"
 	ActionShutdownDevice   = "SHUTDOWN_DEVICE"
@@ -84,12 +85,18 @@ func New(db *sql.DB) *Log { return &Log{DB: db, Now: time.Now} }
 // Record writes an entry. Audit failures are logged, never returned: an audit
 // write must not make the operator's action fail after it already happened.
 func (l *Log) Record(ctx context.Context, actor, action, target, detail, result string) {
+	l.RecordExam(ctx, 0, actor, action, target, detail, result)
+}
+
+// RecordExam is Record for an entry written on behalf of an exam: the exam
+// report finds it by examID, so a rename doesn't lose it. examID 0 stores NULL.
+func (l *Log) RecordExam(ctx context.Context, examID int64, actor, action, target, detail, result string) {
 	if result == "" {
 		result = ResultSuccess
 	}
 	_, err := l.DB.ExecContext(ctx,
-		"INSERT INTO audit_log(created_at, actor, action, target, detail, result) VALUES (?, ?, ?, ?, ?, ?)",
-		l.Now().Unix(), actor, action, target, detail, result)
+		"INSERT INTO audit_log(created_at, actor, action, target, detail, result, exam_id) VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, 0))",
+		l.Now().Unix(), actor, action, target, detail, result, examID)
 	if err != nil {
 		slog.Error("audit write failed", "action", action, "target", target, "err", err)
 	}
@@ -100,6 +107,7 @@ type Filter struct {
 	Actor    string
 	Action   string
 	Query    string // substring match on target or detail
+	ExamID   int64  // entries recorded for this exam; Query then only matches rows with no exam_id (before 0010)
 	BeforeID int64  // pagination: entries with id < BeforeID
 	Limit    int
 }
@@ -116,7 +124,14 @@ func (l *Log) List(ctx context.Context, f Filter) ([]Entry, error) {
 		where = append(where, "action = ?")
 		args = append(args, f.Action)
 	}
-	if f.Query != "" {
+	if f.ExamID > 0 && f.Query != "" {
+		where = append(where, "(exam_id = ? OR (exam_id IS NULL AND (target LIKE ? OR detail LIKE ?)))")
+		q := "%" + f.Query + "%"
+		args = append(args, f.ExamID, q, q)
+	} else if f.ExamID > 0 {
+		where = append(where, "exam_id = ?")
+		args = append(args, f.ExamID)
+	} else if f.Query != "" {
 		where = append(where, "(target LIKE ? OR detail LIKE ?)")
 		q := "%" + f.Query + "%"
 		args = append(args, q, q)

@@ -589,6 +589,8 @@ deployments/               systemd unit and Windows install script
   repository.
 - [`extension/README.md`](extension/README.md): ChromeOS agent capabilities and Google Admin
   deployment.
+- [`docs/PILOT.md`](docs/PILOT.md): checklist for the first run on a real Windows 11 and Ubuntu (Xorg)
+  PC, with a run-report template in [`docs/pilot-report.md`](docs/pilot-report.md).
 
 ## License
 

@@ -59,7 +59,7 @@ func newConsole(t *testing.T) *console {
 // operator logs in through the real API and returns a client with the session.
 func (c *console) operator(t *testing.T) *http.Client {
 	t.Helper()
-	if _, err := c.auth.CreateUser(context.Background(), "admin", "correct-horse"); err != nil {
+	if _, err := c.auth.CreateUser(context.Background(), "admin", "correct-horse", auth.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
 	jar, _ := cookiejar.New(nil)

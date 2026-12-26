@@ -3,7 +3,7 @@ import { api } from '../api'
 import { live } from '../live'
 import { formatTime } from '../format'
 import type { FileItem } from '../types'
-import { Confirm, Empty } from '../components/ui'
+import { Confirm, Empty, useIsAdmin } from '../components/ui'
 import { SendFileDialog, TransferList, UploadZone, formatBytes } from '../components/files'
 
 /** File library and distribution progress (PRD §16). */
@@ -11,6 +11,7 @@ export function Files() {
   const [files, setFiles] = useState<FileItem[] | null>(null)
   const [sending, setSending] = useState<FileItem | null>(null)
   const [deleting, setDeleting] = useState<FileItem | null>(null)
+  const admin = useIsAdmin()
 
   useEffect(() => {
     const load = () => api.files().then(setFiles).catch(() => {})
@@ -55,9 +56,11 @@ export function Files() {
                     <button class="btn btn-small btn-primary" onClick={() => setSending(f)}>
                       Send…
                     </button>{' '}
-                    <button class="btn btn-small btn-danger-outline" onClick={() => setDeleting(f)}>
-                      Delete
-                    </button>
+                    {admin && (
+                      <button class="btn btn-small btn-danger-outline" onClick={() => setDeleting(f)}>
+                        Delete
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

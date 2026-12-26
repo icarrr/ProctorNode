@@ -3,7 +3,7 @@ import { api } from '../api'
 import { live, useLive } from '../live'
 import { byName } from '../format'
 import type { Room } from '../types'
-import { Confirm, Empty, Modal } from '../components/ui'
+import { Confirm, Empty, Modal, useIsAdmin } from '../components/ui'
 
 export function Rooms() {
   const { rooms, devices } = useLive()
@@ -11,12 +11,14 @@ export function Rooms() {
   const [error, setError] = useState('')
   const [renaming, setRenaming] = useState<Room | null>(null)
   const [deleting, setDeleting] = useState<Room | null>(null)
+  const admin = useIsAdmin()
 
   const online = (roomId: number) => [...devices.values()].filter((d) => d.room_id === roomId && d.online).length
 
   return (
     <div class="page">
       <h1>Rooms</h1>
+      {admin && (
       <form
         class="toolbar card"
         onSubmit={async (e) => {
@@ -35,6 +37,7 @@ export function Rooms() {
         <button class="btn btn-primary">Add room</button>
         {error && <span class="error">{error}</span>}
       </form>
+      )}
 
       {rooms.length === 0 ? (
         <Empty>No rooms yet. Rooms group devices for the dashboard and, later, bulk actions and file distribution.</Empty>
@@ -46,7 +49,7 @@ export function Rooms() {
                 <th>Room</th>
                 <th>Devices</th>
                 <th>Online</th>
-                <th />
+                {admin && <th />}
               </tr>
             </thead>
             <tbody>
@@ -57,19 +60,21 @@ export function Rooms() {
                     <td>{r.name}</td>
                     <td>{r.device_count}</td>
                     <td>{online(r.id)}</td>
-                    <td class="right">
-                      <button class="btn btn-small" onClick={() => setRenaming(r)}>
-                        Rename
-                      </button>{' '}
-                      <button class="btn btn-small btn-danger-outline" onClick={() => setDeleting(r)}>
-                        Delete
-                      </button>
-                    </td>
+                    {admin && (
+                      <td class="right">
+                        <button class="btn btn-small" onClick={() => setRenaming(r)}>
+                          Rename
+                        </button>{' '}
+                        <button class="btn btn-small btn-danger-outline" onClick={() => setDeleting(r)}>
+                          Delete
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
             </tbody>
           </table>
-          <p class="hint">To move a device to another room, open the device and choose Edit.</p>
+          {admin && <p class="hint">To move a device to another room, open the device and choose Edit.</p>}
         </section>
       )}
 

@@ -155,40 +155,42 @@ func (s *Server) Handler() http.Handler {
 
 	// Operator.
 	op := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(h)) }
+	// adm routes change accounts, enrolment, rooms or stored files: admins only.
+	adm := func(pattern string, h http.HandlerFunc) { op(pattern, requireAdmin(h)) }
 	op("GET /api/me", s.handleMe)
 	op("GET /api/server-info", s.handleServerInfo)
 	op("GET /api/stop-code", s.handleGetStopCode)
 	op("PUT /api/stop-code", s.handleSetStopCode)
 	op("POST /api/me/password", s.handleChangePassword)
-	op("GET /api/users", s.handleListUsers)
-	op("POST /api/users", s.handleCreateUser)
-	op("DELETE /api/users/{id}", s.handleDeleteUser)
-	op("PATCH /api/users/{id}", s.handleRenameUser)
-	op("POST /api/users/{id}/password", s.handleResetPassword)
+	adm("GET /api/users", s.handleListUsers)
+	adm("POST /api/users", s.handleCreateUser)
+	adm("DELETE /api/users/{id}", s.handleDeleteUser)
+	adm("PATCH /api/users/{id}", s.handleRenameUser)
+	adm("POST /api/users/{id}/password", s.handleResetPassword)
 	op("GET /api/ws", s.handleBrowserWS)
 	op("GET /api/screen/ws", s.handleScreenWS)
 
 	op("GET /api/devices", s.handleListDevices)
 	op("GET /api/devices/{id}", s.handleGetDevice)
-	op("PATCH /api/devices/{id}", s.handleUpdateDevice)
-	op("POST /api/devices/{id}/approve", s.handleApproveDevice)
-	op("DELETE /api/devices/{id}", s.handleDeleteDevice)
-	op("POST /api/devices/{id}/block", s.handleBlockDevice)
-	op("GET /api/blocked-machines", s.handleListBlocked)
-	op("DELETE /api/blocked-machines/{machine_id}", s.handleUnblock)
+	adm("PATCH /api/devices/{id}", s.handleUpdateDevice)
+	adm("POST /api/devices/{id}/approve", s.handleApproveDevice)
+	adm("DELETE /api/devices/{id}", s.handleDeleteDevice)
+	adm("POST /api/devices/{id}/block", s.handleBlockDevice)
+	adm("GET /api/blocked-machines", s.handleListBlocked)
+	adm("DELETE /api/blocked-machines/{machine_id}", s.handleUnblock)
 	op("GET /api/devices/{id}/processes", s.handleDeviceProcesses)
 	op("POST /api/actions", s.handleAction)
 
 	op("GET /api/rooms", s.handleListRooms)
-	op("POST /api/rooms", s.handleCreateRoom)
-	op("PATCH /api/rooms/{id}", s.handleRenameRoom)
-	op("DELETE /api/rooms/{id}", s.handleDeleteRoom)
+	adm("POST /api/rooms", s.handleCreateRoom)
+	adm("PATCH /api/rooms/{id}", s.handleRenameRoom)
+	adm("DELETE /api/rooms/{id}", s.handleDeleteRoom)
 
 	op("GET /api/audit", s.handleListAudit)
 
 	op("GET /api/files", s.handleListFiles)
 	op("POST /api/files", s.handleUploadFile)
-	op("DELETE /api/files/{id}", s.handleDeleteFile)
+	adm("DELETE /api/files/{id}", s.handleDeleteFile)
 	op("GET /api/exams", s.handleListExams)
 	op("GET /api/exams/defaults", s.handleExamDefaults)
 	op("POST /api/exams", s.handleCreateExam)
@@ -196,7 +198,7 @@ func (s *Server) Handler() http.Handler {
 	op("PATCH /api/exams/{id}", s.handleUpdateExam)
 	op("POST /api/exams/{id}/allow", s.handleAllowFromAlert)
 	op("POST /api/exams/{id}/revoke", s.handleRevokeFromAlert)
-	op("DELETE /api/exams/{id}", s.handleDeleteExam)
+	adm("DELETE /api/exams/{id}", s.handleDeleteExam)
 	op("POST /api/exams/{id}/transition", s.handleExamTransition)
 	op("GET /api/exams/{id}/readiness", s.handleExamReadiness)
 	op("GET /api/exams/{id}/alerts", s.handleExamAlerts)
@@ -242,6 +244,17 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, u)))
 	})
+}
+
+// requireAdmin runs inside requireUser and turns proctors away.
+func requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if userFrom(r.Context()).Role != auth.RoleAdmin {
+			writeError(w, http.StatusForbidden, "admin only")
+			return
+		}
+		next(w, r)
+	}
 }
 
 // csrfGuard blocks cross-site state changes. The session cookie is

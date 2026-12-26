@@ -25,6 +25,8 @@ var (
 	ErrInvalidCredentials = errors.New("invalid username or password")
 	ErrInvalidToken       = errors.New("invalid or expired token")
 	ErrUserExists         = errors.New("user already exists")
+	ErrLastAdmin          = errors.New("at least one admin must remain")
+	ErrInvalidRole        = errors.New("role must be admin or proctor")
 )
 
 // SessionTTL is how long a browser session stays valid.
@@ -53,10 +55,21 @@ func TokenMatches(token, storedHash string) bool {
 	return subtle.ConstantTimeCompare([]byte(HashToken(token)), []byte(storedHash)) == 1
 }
 
+// Operator roles: an admin manages accounts, devices, rooms and agent updates;
+// a proctor runs exams (watch, lock, notify, alerts) on what admins set up.
+const (
+	RoleAdmin   = "admin"
+	RoleProctor = "proctor"
+)
+
+// ValidRole reports whether role is one of the roles above.
+func ValidRole(role string) bool { return role == RoleAdmin || role == RoleProctor }
+
 // User is an operator account.
 type User struct {
 	ID       int64  `json:"id"`
 	Username string `json:"username"`
+	Role     string `json:"role"`
 }
 
 // Service wraps the database for auth operations.
@@ -74,11 +87,14 @@ func (s *Service) CountUsers(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// CreateUser adds an operator account.
-func (s *Service) CreateUser(ctx context.Context, username, password string) (User, error) {
+// CreateUser adds an operator account with the given role.
+func (s *Service) CreateUser(ctx context.Context, username, password, role string) (User, error) {
 	username = strings.TrimSpace(username)
 	if username == "" {
 		return User{}, errors.New("username is required")
+	}
+	if !ValidRole(role) {
+		return User{}, ErrInvalidRole
 	}
 	if len(password) < MinPasswordLen {
 		return User{}, fmt.Errorf("password must be at least %d characters", MinPasswordLen)
@@ -88,8 +104,8 @@ func (s *Service) CreateUser(ctx context.Context, username, password string) (Us
 		return User{}, err
 	}
 	res, err := s.DB.ExecContext(ctx,
-		"INSERT INTO users(username, password_hash, created_at) VALUES (?, ?, ?)",
-		username, string(hash), s.Now().Unix())
+		"INSERT INTO users(username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
+		username, string(hash), role, s.Now().Unix())
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return User{}, ErrUserExists
@@ -97,12 +113,12 @@ func (s *Service) CreateUser(ctx context.Context, username, password string) (Us
 		return User{}, err
 	}
 	id, _ := res.LastInsertId()
-	return User{ID: id, Username: username}, nil
+	return User{ID: id, Username: username, Role: role}, nil
 }
 
 // ListUsers returns all operators.
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT id, username FROM users ORDER BY username COLLATE NOCASE")
+	rows, err := s.DB.QueryContext(ctx, "SELECT id, username, role FROM users ORDER BY username COLLATE NOCASE")
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +126,7 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	list := []User{}
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Username); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Role); err != nil {
 			return nil, err
 		}
 		list = append(list, u)
@@ -118,7 +134,8 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	return list, rows.Err()
 }
 
-// DeleteUser removes an operator (and their sessions); the last one is kept.
+// DeleteUser removes an operator (and their sessions); the last one, and the
+// last admin, are kept.
 func (s *Service) DeleteUser(ctx context.Context, id int64) (User, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -126,7 +143,7 @@ func (s *Service) DeleteUser(ctx context.Context, id int64) (User, error) {
 	}
 	defer tx.Rollback()
 	var u User
-	if err := tx.QueryRowContext(ctx, "SELECT id, username FROM users WHERE id = ?", id).Scan(&u.ID, &u.Username); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT id, username, role FROM users WHERE id = ?", id).Scan(&u.ID, &u.Username, &u.Role); err != nil {
 		return User{}, ErrUserNotFound
 	}
 	var n int
@@ -136,10 +153,57 @@ func (s *Service) DeleteUser(ctx context.Context, id int64) (User, error) {
 	if n <= 1 {
 		return User{}, ErrLastUser
 	}
+	if err := keepAnAdmin(ctx, tx, u); err != nil {
+		return User{}, err
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM users WHERE id = ?", id); err != nil {
 		return User{}, err
 	}
 	return u, tx.Commit()
+}
+
+// keepAnAdmin refuses to take admin rights from u when u is the only admin.
+func keepAnAdmin(ctx context.Context, tx *sql.Tx, u User) error {
+	if u.Role != RoleAdmin {
+		return nil
+	}
+	var admins int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM users WHERE role = ?", RoleAdmin).Scan(&admins); err != nil {
+		return err
+	}
+	if admins <= 1 {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
+// SetRole changes an operator's role and returns the account as it was
+// before. Demoting the last admin is refused.
+func (s *Service) SetRole(ctx context.Context, id int64, role string) (User, error) {
+	if !ValidRole(role) {
+		return User{}, ErrInvalidRole
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback()
+	var old User
+	if err := tx.QueryRowContext(ctx, "SELECT id, username, role FROM users WHERE id = ?", id).Scan(&old.ID, &old.Username, &old.Role); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return User{}, ErrUserNotFound
+		}
+		return User{}, err
+	}
+	if role != RoleAdmin {
+		if err := keepAnAdmin(ctx, tx, old); err != nil {
+			return User{}, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET role = ? WHERE id = ?", role, id); err != nil {
+		return User{}, err
+	}
+	return old, tx.Commit()
 }
 
 // SetPassword replaces a user's password and ends their existing sessions.
@@ -200,7 +264,7 @@ func (s *Service) RenameUser(ctx context.Context, id int64, username string) (Us
 	}
 	defer tx.Rollback()
 	var old User
-	if err := tx.QueryRowContext(ctx, "SELECT id, username FROM users WHERE id = ?", id).Scan(&old.ID, &old.Username); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT id, username, role FROM users WHERE id = ?", id).Scan(&old.ID, &old.Username, &old.Role); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrUserNotFound
 		}
@@ -223,8 +287,8 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 	var u User
 	var hash string
 	err := s.DB.QueryRowContext(ctx,
-		"SELECT id, username, password_hash FROM users WHERE username = ?", username).
-		Scan(&u.ID, &u.Username, &hash)
+		"SELECT id, username, role, password_hash FROM users WHERE username = ?", username).
+		Scan(&u.ID, &u.Username, &u.Role, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
 		return "", User{}, ErrInvalidCredentials
@@ -266,9 +330,9 @@ func (s *Service) SessionUser(ctx context.Context, token string) (User, error) {
 	}
 	var u User
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
+		SELECT u.id, u.username, u.role FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ? AND s.expires_at > ?`,
-		HashToken(token), s.Now().Unix()).Scan(&u.ID, &u.Username)
+		HashToken(token), s.Now().Unix()).Scan(&u.ID, &u.Username, &u.Role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrInvalidToken
 	}

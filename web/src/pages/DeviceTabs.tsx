@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import { api } from '../api'
 import { isBrowserAgent } from '../format'
-import { ACTIONS, ActionDialog, type ActionDef, ineligibleReason } from '../actions'
+import { ActionDialog, type ActionDef, ineligibleReason, useActions } from '../actions'
 import type { Device, ProcessInfo } from '../types'
 import { Empty } from '../components/ui'
 
@@ -133,11 +133,12 @@ function formatBytes(n: number): string {
 /** Single-device actions (PRD §18). */
 export function ActionsTab({ device }: { device: Device }) {
   const [running, setRunning] = useState<ActionDef | null>(null)
+  const actions = useActions()
   return (
     <section class="card">
       <h2>Actions</h2>
       <div class="action-grid">
-        {ACTIONS.map((a) => {
+        {actions.map((a) => {
           const reason = ineligibleReason(device, a)
           return (
             <div class="action-item">

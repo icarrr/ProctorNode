@@ -393,11 +393,15 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		Role     string `json:"role"` // omitted: proctor, the least access
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	u, err := s.Auth.CreateUser(r.Context(), req.Username, req.Password)
+	if req.Role == "" {
+		req.Role = auth.RoleProctor
+	}
+	u, err := s.Auth.CreateUser(r.Context(), req.Username, req.Password, req.Role)
 	if errors.Is(err, auth.ErrUserExists) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -406,7 +410,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionCreateUser, u.Username, "", "")
+	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionCreateUser, u.Username, "role "+u.Role, "")
 	writeJSON(w, http.StatusCreated, u)
 }
 
@@ -426,6 +430,9 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, auth.ErrLastUser):
 		writeError(w, http.StatusConflict, err.Error())
 		return
+	case errors.Is(err, auth.ErrLastAdmin):
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	case errors.Is(err, auth.ErrUserNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -444,7 +451,8 @@ func (s *Server) credentialsChanged() {
 }
 
 // handleRenameUser renames any operator account, including your own and the
-// first-run "admin" (handing it to a named person). Sessions stay valid.
+// first-run "admin" (handing it to a named person), and/or sets another
+// operator's role. Sessions stay valid.
 func (s *Server) handleRenameUser(w http.ResponseWriter, r *http.Request) {
 	id, err := pathInt(r, "id")
 	if err != nil {
@@ -453,9 +461,36 @@ func (s *Server) handleRenameUser(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Username string `json:"username"`
+		Role     string `json:"role"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
+	}
+	me := userFrom(r.Context())
+	if req.Role != "" {
+		if id == me.ID {
+			writeError(w, http.StatusBadRequest, "you cannot change your own role")
+			return
+		}
+		old, err := s.Auth.SetRole(r.Context(), id, req.Role)
+		switch {
+		case errors.Is(err, auth.ErrUserNotFound):
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		case errors.Is(err, auth.ErrInvalidRole), errors.Is(err, auth.ErrLastAdmin):
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		case err != nil:
+			s.storeError(w, err)
+			return
+		}
+		if old.Role != req.Role {
+			s.Audit.Record(r.Context(), me.Username, audit.ActionSetRole, old.Username, "role "+old.Role+" → "+req.Role, "")
+		}
+		if req.Username == "" {
+			writeJSON(w, http.StatusOK, auth.User{ID: id, Username: old.Username, Role: req.Role})
+			return
+		}
 	}
 	old, err := s.Auth.RenameUser(r.Context(), id, req.Username)
 	switch {
@@ -469,7 +504,7 @@ func (s *Server) handleRenameUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	u := auth.User{ID: id, Username: strings.TrimSpace(req.Username)}
+	u := auth.User{ID: id, Username: strings.TrimSpace(req.Username), Role: old.Role}
 	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionRenameUser, u.Username, "renamed from "+old.Username, "")
 	s.credentialsChanged()
 	writeJSON(w, http.StatusOK, u)

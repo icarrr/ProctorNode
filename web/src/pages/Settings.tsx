@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'preact/hooks'
 import { api } from '../api'
 import { formatTime } from '../format'
-import type { BlockedMachine, ServerInfo, User } from '../types'
-import { Confirm, ME_CHANGED, Modal } from '../components/ui'
+import type { BlockedMachine, Role, ServerInfo, User } from '../types'
+import { Confirm, ME_CHANGED, Modal, useIsAdmin, useMe } from '../components/ui'
+
+const ROLE_LABEL: Record<Role, string> = { admin: 'Admin', proctor: 'Proctor' }
 
 // Same lines as internal/server/landing/landing.html.tmpl.
 const STOP_WINDOWS = '& "$env:ProgramFiles\\ProctorNode\\proctornode-agent.exe" stop'
@@ -21,6 +23,7 @@ export function Settings() {
     api.serverInfo().then(setInfo)
   }, [])
   const serverURL = info?.urls.find((u) => !u.includes('localhost')) ?? info?.urls[0] ?? ''
+  const admin = useIsAdmin()
 
   return (
     <div class="page">
@@ -86,8 +89,8 @@ export function Settings() {
         </p>
       </section>
 
-      <BlockedMachines />
-      <Operators />
+      {admin && <BlockedMachines />}
+      {admin && <Operators />}
       <ChangePassword />
     </div>
   )
@@ -319,16 +322,18 @@ function CopyBlock({ text }: { text: string }) {
 }
 
 /**
- * Operator accounts. Every operator has full rights (the PRD defines no roles):
- * any of them can add, rename (including the first-run "admin") or remove an
- * account, and reset another operator's password.
+ * Operator accounts, admins only. Admins add, rename (including the first-run
+ * "admin") or remove accounts, reset passwords and set roles; the console
+ * refuses to change your own role or to leave no admin.
  */
 function Operators() {
+  const me = useMe()
   const [users, setUsers] = useState<User[]>([])
-  const [me, setMe] = useState<User | null>(null)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [role, setRole] = useState<Role>('proctor')
   const [error, setError] = useState('')
+  const [roleError, setRoleError] = useState('')
   const [deleting, setDeleting] = useState<User | null>(null)
   const [renaming, setRenaming] = useState<User | null>(null)
   const [resetting, setResetting] = useState<User | null>(null)
@@ -336,22 +341,48 @@ function Operators() {
   const reload = () => api.users().then(setUsers)
   useEffect(() => {
     reload()
-    api.me().then(setMe)
   }, [])
+
+  const changeRole = async (u: User, next: Role) => {
+    setRoleError('')
+    try {
+      await api.setRole(u.id, next)
+    } catch (err) {
+      setRoleError(`${u.username}: ${(err as Error).message}`)
+    }
+    // Reload either way so a refused change snaps the select back.
+    await reload()
+  }
 
   return (
     <section class="card">
       <h2>Operators</h2>
       <p class="hint">
-        Every operator can do everything in the console, including renaming accounts (such as <code>admin</code>) and resetting another
-        operator's password. Each action is recorded under their name in the audit log.
+        <strong>Admins</strong> can do everything, including managing operators, approving and removing devices, rooms,
+        and deleting files and exams. <strong>Proctors</strong> run exams: lock, unlock, messages, alerts and exam steps.
+        Each action is recorded under the operator's name in the audit log.
       </p>
+      {roleError && (
+        <p class="error" role="alert">
+          {roleError}
+        </p>
+      )}
       <table class="table">
         <tbody>
           {users.map((u) => (
             <tr>
               <td>
                 {u.username} {me?.id === u.id && <span class="muted">(you)</span>}
+              </td>
+              <td>
+                {me?.id === u.id ? (
+                  ROLE_LABEL[u.role]
+                ) : (
+                  <select aria-label={`Role of ${u.username}`} value={u.role} onChange={(e) => changeRole(u, e.currentTarget.value as Role)}>
+                    <option value="admin">{ROLE_LABEL.admin}</option>
+                    <option value="proctor">{ROLE_LABEL.proctor}</option>
+                  </select>
+                )}
               </td>
               <td class="right">
                 <div class="actions">
@@ -380,9 +411,10 @@ function Operators() {
           e.preventDefault()
           setError('')
           try {
-            await api.createUser(username, password)
+            await api.createUser(username, password, role)
             setUsername('')
             setPassword('')
+            setRole('proctor')
             reload()
           } catch (err) {
             setError((err as Error).message)
@@ -399,6 +431,10 @@ function Operators() {
           required
           autoComplete="new-password"
         />
+        <select aria-label="Role of the new operator" value={role} onChange={(e) => setRole(e.currentTarget.value as Role)}>
+          <option value="proctor">{ROLE_LABEL.proctor}</option>
+          <option value="admin">{ROLE_LABEL.admin}</option>
+        </select>
         <button class="btn btn-primary">Add operator</button>
         {error && <span class="error">{error}</span>}
       </form>
@@ -420,10 +456,7 @@ function Operators() {
           self={me?.id === renaming.id}
           onClose={() => setRenaming(null)}
           onDone={async (u) => {
-            if (me?.id === u.id) {
-              setMe(u)
-              dispatchEvent(new Event(ME_CHANGED))
-            }
+            if (me?.id === u.id) dispatchEvent(new Event(ME_CHANGED))
             await reload()
           }}
         />

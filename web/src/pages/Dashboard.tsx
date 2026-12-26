@@ -3,7 +3,7 @@ import { api } from '../api'
 import { live, useLive } from '../live'
 import { byName, formatAgo, osLabel } from '../format'
 import type { Device, Room } from '../types'
-import { Confirm, DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, UpdateBadge, ViolationBadge } from '../components/ui'
+import { Confirm, DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, UpdateBadge, ViolationBadge, useIsAdmin } from '../components/ui'
 import { BulkBar } from '../components/BulkBar'
 import { RemoveDialog } from '../components/RemoveDialog'
 import { ActionDialog, type ActionDef } from '../actions'
@@ -13,6 +13,7 @@ import type { FileItem } from '../types'
 
 export function Dashboard() {
   const { devices, rooms, loaded } = useLive()
+  const admin = useIsAdmin()
   const [query, setQuery] = useState('')
   const [roomFilter, setRoomFilter] = useState<string>('all')
   const [approving, setApproving] = useState<Device | null>(null)
@@ -100,12 +101,18 @@ export function Dashboard() {
                   <td class="mono">{d.ip}</td>
                   <td>{d.online ? <span class="badge badge-online">Online</span> : <span class="badge badge-offline">Offline</span>}</td>
                   <td class="right nowrap">
-                    <button class="btn btn-small btn-danger-outline" onClick={() => setRejecting(d)}>
-                      Reject
-                    </button>{' '}
-                    <button class="btn btn-primary btn-small" onClick={() => setApproving(d)}>
-                      Approve
-                    </button>
+                    {admin ? (
+                      <>
+                        <button class="btn btn-small btn-danger-outline" onClick={() => setRejecting(d)}>
+                          Reject
+                        </button>{' '}
+                        <button class="btn btn-primary btn-small" onClick={() => setApproving(d)}>
+                          Approve
+                        </button>
+                      </>
+                    ) : (
+                      <span class="muted">An admin approves it</span>
+                    )}
                   </td>
                 </tr>
               ))}

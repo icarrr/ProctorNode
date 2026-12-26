@@ -85,7 +85,7 @@ func (s *Server) handleCreateExam(w http.ResponseWriter, r *http.Request) {
 		s.examError(w, err)
 		return
 	}
-	s.Audit.Record(r.Context(), user, audit.ActionExamCreated, e.Name, "", "")
+	s.Audit.RecordExam(r.Context(), e.ID, user, audit.ActionExamCreated, e.Name, "", "")
 	s.browsers.broadcast("exams.changed", nil)
 	writeJSON(w, http.StatusCreated, e)
 }
@@ -131,7 +131,7 @@ func (s *Server) handleUpdateExam(w http.ResponseWriter, r *http.Request) {
 			s.examError(w, err)
 			return
 		}
-		s.Audit.Record(ctx, user, audit.ActionExamUpdated, e.Name, "", "")
+		s.Audit.RecordExam(ctx, e.ID, user, audit.ActionExamUpdated, e.Name, "", "")
 		s.browsers.broadcast("exams.changed", nil)
 		writeJSON(w, http.StatusOK, e)
 		return
@@ -144,7 +144,7 @@ func (s *Server) handleUpdateExam(w http.ResponseWriter, r *http.Request) {
 	}
 	pushed := s.pushPolicy(ctx, s.roomDevices(ctx, e.RoomID), e.Policy())
 	detail := fmt.Sprintf("rules changed while %s: %s; policy sent to %d online devices", e.Status, rulesDiff(before.Settings, e.Settings), pushed)
-	s.Audit.Record(ctx, user, audit.ActionExamUpdated, e.Name, detail, "")
+	s.Audit.RecordExam(ctx, e.ID, user, audit.ActionExamUpdated, e.Name, detail, "")
 	s.browsers.broadcast("exams.changed", nil)
 	writeJSON(w, http.StatusOK, e)
 }
@@ -181,7 +181,7 @@ func (s *Server) handleAllowFromAlert(w http.ResponseWriter, r *http.Request) {
 	if a.Kind == "unlisted_app" {
 		what = "app"
 	}
-	s.Audit.Record(ctx, user, audit.ActionExamUpdated, e.Name,
+	s.Audit.RecordExam(ctx, e.ID, user, audit.ActionExamUpdated, e.Name,
 		fmt.Sprintf("allowed %s %s from an alert on %s; policy sent to %d online devices", what, a.Name, a.DeviceName, pushed), "")
 	// The decision covers every device that hit the same app or site.
 	acked, _ := s.Exams.AcknowledgeMatching(ctx, id, a.Kind, a.Name, user)
@@ -225,7 +225,7 @@ func (s *Server) handleRevokeFromAlert(w http.ResponseWriter, r *http.Request) {
 	if a.Kind == "unlisted_app" {
 		what = "app"
 	}
-	s.Audit.Record(ctx, user, audit.ActionExamUpdated, e.Name,
+	s.Audit.RecordExam(ctx, e.ID, user, audit.ActionExamUpdated, e.Name,
 		fmt.Sprintf("blocked %s %s again (undid Allow); policy sent to %d online devices", what, a.Name, pushed), "")
 	s.browsers.broadcast("exams.changed", nil)
 	writeJSON(w, http.StatusOK, e)
@@ -281,7 +281,7 @@ func (s *Server) handleDeleteExam(w http.ResponseWriter, r *http.Request) {
 		s.examError(w, err)
 		return
 	}
-	s.Audit.Record(r.Context(), userFrom(r.Context()).Username, audit.ActionExamDeleted, e.Name, "", "")
+	s.Audit.RecordExam(r.Context(), e.ID, userFrom(r.Context()).Username, audit.ActionExamDeleted, e.Name, "", "")
 	s.browsers.broadcast("exams.changed", nil)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -332,7 +332,7 @@ func (s *Server) handleExamTransition(w http.ResponseWriter, r *http.Request) {
 	if resumed {
 		notes = append([]string{"resumed"}, notes...)
 	}
-	s.Audit.Record(ctx, user, audit.ExamAction(req.To), e.Name, strings.Join(notes, "; "), "")
+	s.Audit.RecordExam(ctx, e.ID, user, audit.ExamAction(req.To), e.Name, strings.Join(notes, "; "), "")
 	s.browsers.broadcast("exams.changed", nil)
 	writeJSON(w, http.StatusOK, map[string]any{"exam": e, "notes": notes})
 }
@@ -365,7 +365,7 @@ func (s *Server) applyExamState(ctx context.Context, e exam.Exam, user string) [
 		counts := map[string]int{}
 		forEach(devices, bulkConcurrency, func(d device.Device) {
 			res := s.setLock(ctx, d, locked, msg)
-			s.Audit.Record(ctx, user, map[bool]string{true: audit.ActionLockDevice, false: audit.ActionUnlockDevice}[locked],
+			s.Audit.RecordExam(ctx, e.ID, user, map[bool]string{true: audit.ActionLockDevice, false: audit.ActionUnlockDevice}[locked],
 				d.Name, "exam: "+e.Name+" ("+res.Status+")", "")
 			countMu.Lock()
 			counts[res.Status]++
@@ -393,7 +393,7 @@ func (s *Server) applyExamState(ctx context.Context, e exam.Exam, user string) [
 				for _, id := range ids {
 					s.dispatchFetch(id, t.ID)
 				}
-				s.Audit.Record(ctx, user, audit.ActionSendFile, t.File.Name, fmt.Sprintf("exam: %s, %d devices", e.Name, len(ids)), "")
+				s.Audit.RecordExam(ctx, e.ID, user, audit.ActionSendFile, t.File.Name, fmt.Sprintf("exam: %s, %d devices", e.Name, len(ids)), "")
 			}
 			s.Exams.SetTransfers(ctx, e.ID, transfers)
 			s.browsers.broadcast("transfers.changed", nil)
@@ -533,7 +533,7 @@ func (s *Server) handleAckAlert(w http.ResponseWriter, r *http.Request) {
 	if len(acked) > 1 {
 		target = fmt.Sprintf("%d devices", len(acked))
 	}
-	s.Audit.Record(ctx, user, audit.ActionAlertAck, target, detail, "")
+	s.Audit.RecordExam(ctx, a.ExamID, user, audit.ActionAlertAck, target, detail, "")
 	for _, x := range acked {
 		s.browsers.broadcast("alert.updated", x)
 	}
@@ -641,12 +641,22 @@ func (s *Server) handleExamReport(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, err)
 		return
 	}
-	// shortcut: matches audit entries by exam name, so a renamed exam loses entries from before
-	// the rename and similar names can mix; upgrade to an exam_id column on audit_log if that matters.
-	entries, err := s.Audit.List(ctx, audit.Filter{Query: e.Name, Limit: 500})
-	if err != nil {
-		s.storeError(w, err)
-		return
+	// By exam_id; the name only matches rows from before migration 0010. Paged, because a
+	// resumed exam in a big room writes a LOCK/UNLOCK row per device per step and can pass 500.
+	var entries []audit.Entry
+	f := audit.Filter{ExamID: e.ID, Limit: 500}
+	f.Query = e.Name // legacy fallback only: List applies it to rows with no exam_id
+	for {
+		page, err := s.Audit.List(ctx, f)
+		if err != nil {
+			s.storeError(w, err)
+			return
+		}
+		entries = append(entries, page...)
+		if len(page) < f.Limit {
+			break
+		}
+		f.BeforeID = page[len(page)-1].ID
 	}
 
 	type row struct {

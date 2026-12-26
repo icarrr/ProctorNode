@@ -83,7 +83,7 @@ func (h *harness) do(method, path string, body, out any) int {
 
 func (h *harness) login() {
 	h.t.Helper()
-	if _, err := h.srv.Auth.CreateUser(context.Background(), "admin", "correct-horse"); err != nil {
+	if _, err := h.srv.Auth.CreateUser(context.Background(), "admin", "correct-horse", auth.RoleAdmin); err != nil {
 		h.t.Fatal(err)
 	}
 	if code := h.do("POST", "/api/login", map[string]string{"username": "admin", "password": "correct-horse"}, nil); code != 200 {
@@ -325,7 +325,7 @@ func TestAgentWSSubprotocolAuth(t *testing.T) {
 
 func TestLoginThrottling(t *testing.T) {
 	h := newHarness(t)
-	h.srv.Auth.CreateUser(context.Background(), "admin", "correct-horse")
+	h.srv.Auth.CreateUser(context.Background(), "admin", "correct-horse", auth.RoleAdmin)
 	bad := map[string]string{"username": "admin", "password": "wrong-guess"}
 	for i := 1; i <= 5; i++ {
 		if code := h.do("POST", "/api/login", bad, nil); code != http.StatusUnauthorized {
@@ -392,7 +392,7 @@ func TestRenameAndResetOperator(t *testing.T) {
 	h.login()
 	var me auth.User
 	h.do("GET", "/api/me", nil, &me)
-	sari, _ := h.srv.Auth.CreateUser(ctx, "sari", "password-1")
+	sari, _ := h.srv.Auth.CreateUser(ctx, "sari", "password-1", auth.RoleAdmin)
 
 	// Rename yourself (the first-run "admin"): the session keeps working under the new name.
 	var renamed auth.User
@@ -439,7 +439,7 @@ func TestRenameAndResetOperator(t *testing.T) {
 func TestDeleteLastUserRefused(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	u, _ := h.srv.Auth.CreateUser(ctx, "solo", "long-enough")
+	u, _ := h.srv.Auth.CreateUser(ctx, "solo", "long-enough", auth.RoleAdmin)
 	if _, err := h.srv.Auth.DeleteUser(ctx, u.ID); err != auth.ErrLastUser {
 		t.Fatalf("got %v", err)
 	}

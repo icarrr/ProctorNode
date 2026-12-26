@@ -24,13 +24,13 @@ func TestLoginAndSession(t *testing.T) {
 	ctx := context.Background()
 	s := newService(t)
 
-	if _, err := s.CreateUser(ctx, "admin", "short"); err == nil {
+	if _, err := s.CreateUser(ctx, "admin", "short", RoleAdmin); err == nil {
 		t.Fatal("expected short password to be rejected")
 	}
-	if _, err := s.CreateUser(ctx, "admin", "correct-horse"); err != nil {
+	if _, err := s.CreateUser(ctx, "admin", "correct-horse", RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateUser(ctx, "admin", "correct-horse"); !errors.Is(err, ErrUserExists) {
+	if _, err := s.CreateUser(ctx, "admin", "correct-horse", RoleAdmin); !errors.Is(err, ErrUserExists) {
 		t.Fatalf("duplicate user: got %v", err)
 	}
 
@@ -68,7 +68,7 @@ func TestLoginAndSession(t *testing.T) {
 func TestSetPasswordEndsSessions(t *testing.T) {
 	ctx := context.Background()
 	s := newService(t)
-	s.CreateUser(ctx, "op", "password-1")
+	s.CreateUser(ctx, "op", "password-1", RoleAdmin)
 	token, _, _ := s.Login(ctx, "op", "password-1")
 
 	if err := s.SetPassword(ctx, "op", "password-2"); err != nil {
@@ -85,8 +85,8 @@ func TestSetPasswordEndsSessions(t *testing.T) {
 func TestRenameUserKeepsSessions(t *testing.T) {
 	ctx := context.Background()
 	s := newService(t)
-	admin, _ := s.CreateUser(ctx, "admin", "password-1")
-	s.CreateUser(ctx, "sari", "password-1")
+	admin, _ := s.CreateUser(ctx, "admin", "password-1", RoleAdmin)
+	s.CreateUser(ctx, "sari", "password-1", RoleAdmin)
 	token, _, _ := s.Login(ctx, "admin", "password-1")
 
 	old, err := s.RenameUser(ctx, admin.ID, "  budi ")
@@ -116,8 +116,8 @@ func TestRenameUserKeepsSessions(t *testing.T) {
 func TestSetPasswordByIDEndsTargetSessions(t *testing.T) {
 	ctx := context.Background()
 	s := newService(t)
-	s.CreateUser(ctx, "budi", "password-1")
-	sari, _ := s.CreateUser(ctx, "sari", "password-1")
+	s.CreateUser(ctx, "budi", "password-1", RoleAdmin)
+	sari, _ := s.CreateUser(ctx, "sari", "password-1", RoleAdmin)
 	mine, _, _ := s.Login(ctx, "budi", "password-1")
 	hers, _, _ := s.Login(ctx, "sari", "password-1")
 
@@ -145,5 +145,34 @@ func TestTokenMatches(t *testing.T) {
 	}
 	if TokenMatches(tok+"x", HashToken(tok)) {
 		t.Fatal("different token should not match")
+	}
+}
+
+func TestRolesKeepAnAdmin(t *testing.T) {
+	ctx := context.Background()
+	s := newService(t)
+	admin, _ := s.CreateUser(ctx, "admin", "password-1", RoleAdmin)
+	pat, err := s.CreateUser(ctx, "pat", "password-1", RoleProctor)
+	if err != nil || pat.Role != RoleProctor {
+		t.Fatalf("create proctor: %+v %v", pat, err)
+	}
+	if _, err := s.CreateUser(ctx, "x", "password-1", "root"); !errors.Is(err, ErrInvalidRole) {
+		t.Fatalf("bad role: %v", err)
+	}
+	if _, err := s.SetRole(ctx, admin.ID, RoleProctor); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("demote last admin: %v", err)
+	}
+	if _, err := s.DeleteUser(ctx, admin.ID); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("delete last admin: %v", err)
+	}
+	if old, err := s.SetRole(ctx, pat.ID, RoleAdmin); err != nil || old.Role != RoleProctor {
+		t.Fatalf("promote: %+v %v", old, err)
+	}
+	if _, err := s.SetRole(ctx, admin.ID, RoleProctor); err != nil {
+		t.Fatalf("demote with another admin left: %v", err)
+	}
+	token, _, _ := s.Login(ctx, "admin", "password-1")
+	if u, _ := s.SessionUser(ctx, token); u.Role != RoleProctor {
+		t.Fatalf("session role: %+v", u)
 	}
 }

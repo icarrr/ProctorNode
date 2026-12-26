@@ -67,7 +67,7 @@ func (a *App) EnsureAdmin(ctx context.Context) (string, error) {
 		return "", err
 	}
 	pw := auth.NewToken()[:16]
-	if _, err := a.Auth.CreateUser(ctx, "admin", pw); err != nil {
+	if _, err := a.Auth.CreateUser(ctx, "admin", pw, auth.RoleAdmin); err != nil {
 		return "", err
 	}
 	// The terminal output is easy to lose (services, closed windows), so the

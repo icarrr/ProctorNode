@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks'
 import { api } from './api'
 import { isBrowserAgent } from './format'
 import type { ActionResult, ActionStatus, Capabilities, Device } from './types'
-import { Modal } from './components/ui'
+import { Modal, useIsAdmin } from './components/ui'
 
 /**
  * Operator actions. `capability` and the eligibility rules mirror
@@ -23,6 +23,8 @@ export interface ActionDef {
   messageRequired?: boolean
   /** Extra per-device rule; returns why the device is skipped, or null. */
   extra?: (d: Device) => string | null
+  /** The console answers 403 for proctors, so they don't see it. */
+  adminOnly?: boolean
 }
 
 export const ACTIONS: ActionDef[] = [
@@ -76,6 +78,7 @@ export const ACTIONS: ActionDef[] = [
     label: 'Update agent',
     capability: 'self_update',
     destructive: false,
+    adminOnly: true,
     extra: (d) => (d.update_available ? null : 'no newer agent on the console'),
     confirm: (n) =>
       `Update the agent on ${n} device${n === 1 ? '' : 's'}? PCs download the new agent from this console, check it and restart it by themselves (about 5–10 s offline; lock and keep-awake are re-applied). Browser agents (Chromebooks, Chrome/Edge) open an update page instead: someone clicks Update now on each one (the first time, they also pick the agent folder). Rooms with a running exam are skipped.`,
@@ -96,6 +99,12 @@ export const ACTIONS: ActionDef[] = [
       `Shut down ${n} computer${n === 1 ? '' : 's'}? Unsaved work is lost, and someone must switch them on again by hand.`,
   },
 ]
+
+/** The actions the signed-in operator may run. */
+export function useActions(): ActionDef[] {
+  const admin = useIsAdmin()
+  return admin ? ACTIONS : ACTIONS.filter((a) => !a.adminOnly)
+}
 
 /** Why a device cannot run the action, or null if it can. */
 export function ineligibleReason(d: Device, a: ActionDef): string | null {

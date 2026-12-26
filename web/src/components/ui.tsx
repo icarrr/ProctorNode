@@ -1,6 +1,6 @@
-import type { ComponentChildren } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
-import type { Device, Room, Status } from '../types'
+import { createContext, type ComponentChildren } from 'preact'
+import { useContext, useEffect, useRef, useState } from 'preact/hooks'
+import type { Device, Room, Status, User } from '../types'
 
 /**
  * Freshness of a screen stream: a pulsing LIVE dot, or "Not updating · 40 s"
@@ -14,6 +14,15 @@ export function Freshness({ age, stale }: { age?: number; stale: number }) {
 
 /** Window event: the signed-in operator's account changed (renamed). */
 export const ME_CHANGED = 'pn:me-changed'
+
+/** The signed-in operator, set by the app shell. */
+export const Me = createContext<User | null>(null)
+export const useMe = () => useContext(Me)
+/**
+ * Admins may change accounts, enrolment, rooms and stored files. Proctors don't
+ * see those controls; the server still checks every request (403).
+ */
+export const useIsAdmin = () => useContext(Me)?.role === 'admin'
 
 /** Light/dark switch; same storage key as the landing page's theme-toggle.js. */
 export function ThemeToggle({ class: cls = '' }: { class?: string }) {

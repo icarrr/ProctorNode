@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/icarrr/proctornode/internal/audit"
+	"github.com/icarrr/proctornode/internal/auth"
 	"github.com/icarrr/proctornode/internal/device"
 	"github.com/icarrr/proctornode/internal/protocol"
 )
@@ -75,6 +76,11 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	isNotify := req.Action == "notify"
 	if !ok && !isLock && !isAwake && !isUpdate && !isNotify {
 		writeError(w, http.StatusBadRequest, "unknown action "+req.Action)
+		return
+	}
+	// Restart and shutdown stay open to proctors; replacing the agent does not.
+	if isUpdate && userFrom(r.Context()).Role != auth.RoleAdmin {
+		writeError(w, http.StatusForbidden, "admin only")
 		return
 	}
 	if (len(req.DeviceIDs) == 0) == (req.RoomID == nil) {

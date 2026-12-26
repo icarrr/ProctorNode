@@ -3,7 +3,7 @@ import { api } from '../api'
 import { live, useLive } from '../live'
 import { formatAgo, formatTime, formatUptime, isBrowserAgent, osLabel } from '../format'
 import type { Capabilities } from '../types'
-import { DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, UpdateBadge } from '../components/ui'
+import { DeviceForm, Empty, LockBadge, AwakeBadge, Meter, Modal, StatusBadge, UpdateBadge, useIsAdmin } from '../components/ui'
 import { RemoveDialog } from '../components/RemoveDialog'
 import { ActionsTab, ProcessesTab } from './DeviceTabs'
 import { TransferList } from '../components/files'
@@ -32,6 +32,7 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
   const { devices, rooms, loaded } = useLive()
   const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const admin = useIsAdmin()
   const d = devices.get(id)
 
   if (!d) {
@@ -57,14 +58,16 @@ export function DeviceDetail({ id, tab }: { id: string; tab: string }) {
             {osLabel(d.os, d.os_version)} · <span class="mono">{d.ip}</span> · {room ? room.name : 'Unassigned'}
           </p>
         </div>
-        <div class="actions">
-          <button class="btn btn-primary" onClick={() => setEditing(true)}>
-            {d.approved ? 'Edit' : 'Approve'}
-          </button>
-          <button class="btn btn-danger-outline" onClick={() => setRemoving(true)}>
-            Remove
-          </button>
-        </div>
+        {admin && (
+          <div class="actions">
+            <button class="btn btn-primary" onClick={() => setEditing(true)}>
+              {d.approved ? 'Edit' : 'Approve'}
+            </button>
+            <button class="btn btn-danger-outline" onClick={() => setRemoving(true)}>
+              Remove
+            </button>
+          </div>
+        )}
       </header>
 
       <nav class="tabs" role="tablist">

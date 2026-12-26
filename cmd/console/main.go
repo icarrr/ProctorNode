@@ -19,6 +19,7 @@ import (
 
 	"github.com/icarrr/proctornode/extension"
 	"github.com/icarrr/proctornode/internal/audit"
+	"github.com/icarrr/proctornode/internal/auth"
 	"github.com/icarrr/proctornode/internal/console"
 	"github.com/icarrr/proctornode/internal/database"
 	"github.com/icarrr/proctornode/internal/logging"
@@ -179,10 +180,10 @@ func cmdUser(args []string) error {
 	}
 	ctx := context.Background()
 	if sub == "add" {
-		if _, err := app.Auth.CreateUser(ctx, name, pw); err != nil {
+		if _, err := app.Auth.CreateUser(ctx, name, pw, auth.RoleAdmin); err != nil {
 			return err
 		}
-		app.Audit.Record(ctx, "cli", audit.ActionCreateUser, name, "", "")
+		app.Audit.Record(ctx, "cli", audit.ActionCreateUser, name, "role "+auth.RoleAdmin, "")
 		fmt.Printf("Created operator %q\n", name)
 		return nil
 	}

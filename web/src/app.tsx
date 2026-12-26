@@ -12,7 +12,7 @@ import { Files } from './pages/Files'
 import { ScreenWall } from './pages/ScreenWall'
 import { Exams } from './pages/Exams'
 import { ExamDetail } from './pages/ExamDetail'
-import { ME_CHANGED, ThemeToggle } from './components/ui'
+import { ME_CHANGED, Me, ThemeToggle } from './components/ui'
 import { AlertCenter } from './components/AlertCenter'
 
 /** Hash routes: #/ · #/devices/:id · #/rooms · #/audit · #/settings */
@@ -36,7 +36,7 @@ export function App() {
       setUser(null)
     })
     api.me().then(setUser, () => setUser(null))
-    // Settings renamed the signed-in operator: refresh the name in the top bar.
+    // Settings renamed the signed-in operator: refresh the name (and role) in the shell.
     const refresh = () => api.me().then(setUser, () => {})
     addEventListener(ME_CHANGED, refresh)
     return () => removeEventListener(ME_CHANGED, refresh)
@@ -90,6 +90,7 @@ function Shell({ user, onLogout }: { user: User; onLogout: () => void }) {
   else content = <Dashboard />
 
   return (
+    <Me.Provider value={user}>
     <div class="shell">
       <header class="topbar">
         <div class="topbar-inner">
@@ -120,5 +121,6 @@ function Shell({ user, onLogout }: { user: User; onLogout: () => void }) {
       </header>
       <main class="main">{content}</main>
     </div>
+    </Me.Provider>
   )
 }

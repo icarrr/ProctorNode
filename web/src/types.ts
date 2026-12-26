@@ -85,7 +85,10 @@ export interface BlockedMachine {
 export interface User {
   id: number
   username: string
+  role: Role
 }
+
+export type Role = 'admin' | 'proctor'
 
 export interface ServerInfo {
   version: string

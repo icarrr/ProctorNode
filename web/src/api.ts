@@ -12,6 +12,7 @@ import type {
   Room,
   ServerInfo,
   Transfer,
+  Role,
   User,
 } from './types'
 
@@ -122,9 +123,10 @@ export const api = {
   revokeFromAlert: (examId: number, alertId: number) => request<Exam>('POST', `/api/exams/${examId}/revoke`, { alert_id: alertId }),
 
   users: () => request<User[]>('GET', '/api/users'),
-  createUser: (username: string, password: string) => request<User>('POST', '/api/users', { username, password }),
+  createUser: (username: string, password: string, role: Role) => request<User>('POST', '/api/users', { username, password, role }),
   deleteUser: (id: number) => request<void>('DELETE', `/api/users/${id}`),
   renameUser: (id: number, username: string) => request<User>('PATCH', `/api/users/${id}`, { username }),
+  setRole: (id: number, role: Role) => request<User>('PATCH', `/api/users/${id}`, { role }),
   resetPassword: (id: number, password: string) => request<void>('POST', `/api/users/${id}/password`, { password }),
   changePassword: (current: string, next: string) => request<void>('POST', '/api/me/password', { current, new: next }),
 

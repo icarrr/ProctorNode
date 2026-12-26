@@ -394,6 +394,105 @@ func TestExamReportCoversResumedRuns(t *testing.T) {
 	}
 }
 
+// reportAudit returns the audit rows of an exam's report.csv.
+func (h *harness) reportAudit(t *testing.T, id int64) [][]string {
+	t.Helper()
+	resp, err := h.c.Get(h.ts.URL + "/api/exams/" + itoa(id) + "/report.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	recs, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(b), "\uFEFF"))).ReadAll()
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("report: %d %v", resp.StatusCode, err)
+	}
+	var out [][]string
+	for _, r := range recs[1:] {
+		if r[1] == "audit" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func TestExamReportKeepsRowsAcrossRename(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	ctx := context.Background()
+	room, _ := h.srv.Devices.CreateRoom(ctx, "Room R")
+	var e, other exam.Exam
+	h.do("POST", "/api/exams", map[string]any{"name": "Biology", "room_id": room.ID,
+		"settings": map[string]any{"lock_until_running": true}}, &e)
+	// "Bio" is a prefix of both names: the old name match mixed these exams' rows.
+	h.do("POST", "/api/exams", map[string]any{"name": "Bio"}, &other)
+	h.do("PATCH", "/api/exams/"+itoa(other.ID), map[string]any{"name": "Bio"}, nil)
+	pc := h.connectAgent(t, "m-x", protocol.Capabilities{Lock: true}, true, func(c protocol.Command) *protocol.Result {
+		r := protocol.ResultOK(protocol.LockResult{Applied: true})
+		return &r
+	})
+	h.srv.Devices.Update(ctx, pc.id, "PC-007", &room.ID, true) // not via the API: its UPDATE_DEVICE row would match "Bio" by name
+
+	step := func(to string) {
+		t.Helper()
+		if code := h.do("POST", "/api/exams/"+itoa(e.ID)+"/transition", map[string]string{"to": to}, nil); code != 200 {
+			t.Fatalf("to %s: %d", to, code)
+		}
+	}
+	step(exam.Ready)
+	step(exam.Running)
+	if code := h.do("PATCH", "/api/exams/"+itoa(e.ID), map[string]any{"name": "Biology Final", "settings": e.Settings}, nil); code != 200 {
+		t.Fatalf("rename while running: %d", code)
+	}
+	for _, to := range []string{exam.Finishing, exam.Completed, exam.Running, exam.Finishing, exam.Completed} {
+		step(to)
+	}
+
+	want, err := h.srv.Audit.List(ctx, audit.Filter{ExamID: e.ID, Limit: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := h.reportAudit(t, e.ID)
+	got := map[string]int{}
+	for _, r := range rows {
+		got[r[3]]++
+		if r[2] == "Bio" {
+			t.Errorf("row of the other exam: %q", r)
+		}
+	}
+	if len(rows) != len(want) || got[audit.ActionExamCreated] != 1 || rows[0][2] != "Biology" ||
+		got["EXAM_RUNNING"] != 2 || got["EXAM_COMPLETED"] != 2 || got[audit.ActionExamUpdated] != 1 ||
+		got[audit.ActionLockDevice] != 1 || got[audit.ActionUnlockDevice] == 0 {
+		t.Fatalf("report has %d audit rows %v, want %d: %q", len(rows), got, len(want), rows)
+	}
+	for _, r := range h.reportAudit(t, other.ID) {
+		if r[2] != "Bio" {
+			t.Errorf("other exam's report has %q", r)
+		}
+	}
+}
+
+func TestExamReportListsLegacyRowsByName(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	var e exam.Exam
+	h.do("POST", "/api/exams", map[string]any{"name": "Chemistry"}, &e)
+	// Rows written before migration 0010 have no exam_id.
+	for _, q := range []string{
+		"INSERT INTO audit_log(created_at, actor, action, target, detail, result) VALUES (1, 'admin', 'EXAM_RUNNING', 'Chemistry', '', 'SUCCESS')",
+		"INSERT INTO audit_log(created_at, actor, action, target, detail, result) VALUES (2, 'admin', 'LOCK_DEVICE', 'PC-1', 'exam: Chemistry (ok)', 'SUCCESS')",
+		"INSERT INTO audit_log(created_at, actor, action, target, detail, result) VALUES (3, 'admin', 'EXAM_RUNNING', 'Physics', '', 'SUCCESS')",
+	} {
+		if _, err := h.srv.Audit.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := h.reportAudit(t, e.ID)
+	if len(rows) != 3 || rows[0][2] != "Chemistry" || rows[1][4] != "exam: Chemistry (ok)" || rows[2][3] != audit.ActionExamCreated {
+		t.Fatalf("rows: %q", rows)
+	}
+}
+
 func TestCSVSafe(t *testing.T) {
 	for in, want := range map[string]string{"=1+1": "'=1+1", "+x": "'+x", "-x": "'-x", "@x": "'@x", "chrome": "chrome", "": ""} {
 		if got := csvSafe(in); got != want {

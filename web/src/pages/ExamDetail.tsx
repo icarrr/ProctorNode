@@ -3,7 +3,7 @@ import { api } from '../api'
 import { live, useLive } from '../live'
 import { formatTime } from '../format'
 import type { Alert, Exam, ExamStatus, Readiness } from '../types'
-import { Confirm, Empty, Modal } from '../components/ui'
+import { Confirm, Empty, Modal, useIsAdmin } from '../components/ui'
 import { ExamForm, ExamStatusBadge, STATUS_LABEL } from './Exams'
 
 const STEPS: ExamStatus[] = ['preparing', 'ready', 'running', 'finishing', 'completed']
@@ -61,6 +61,7 @@ const NEXT: Partial<Record<ExamStatus, Step[]>> = {
 
 export function ExamDetail({ id }: { id: number }) {
   const { rooms } = useLive()
+  const admin = useIsAdmin()
   const [exam, setExam] = useState<Exam | null>(null)
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState<Step | null>(null)
@@ -120,7 +121,7 @@ export function ExamDetail({ id }: { id: number }) {
               {exam.status === 'preparing' ? 'Edit' : 'Edit rules'}
             </button>
           )}
-          {(exam.status === 'preparing' || exam.status === 'completed') && (
+          {admin && (exam.status === 'preparing' || exam.status === 'completed') && (
             <button class="btn btn-danger-outline" onClick={() => setDeleting(true)}>
               Delete
             </button>
