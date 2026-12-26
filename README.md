@@ -168,7 +168,8 @@ make
 ./bin/proctornode-agent selftest
 ```
 
-`make run` does step 2. `make run-agent` does step 4, against
+`make run` does step 2 in the background: it prints the same output, keeps it in
+`.dev/console.out`, and `make stop` stops the console. `make run-agent` does step 4, against
 `https://localhost:8443` and without `--fingerprint`, so the agent trusts the first
 certificate it sees. For plain HTTP during development, start the console with
 `--insecure-dev` (it serves on `http://localhost:8080`) and give the agent
@@ -184,7 +185,7 @@ over plain HTTP on `127.0.0.1` only, so there is no certificate warning.
 
 ```bash
 make desktop       # dist/desktop/ProctorNode-<os>-<arch>(.app|.exe) for this machine
-make run-desktop   # open it (needs `make build desktop` first; data in ~/.proctornode; stop `make run`, same port)
+make run-desktop   # open it (needs `make build desktop` first; data in ~/.proctornode; run `make stop` first, same port)
 ```
 
 It is the only CGO build: it needs Xcode Command Line Tools on macOS, MinGW gcc on Windows, and
@@ -496,7 +497,8 @@ make            # everything into bin/: UI, console, and all agents (same as `ma
 make agents     # only the Windows (7 included) and Linux agents
 make test       # Go tests and the ChromeOS extension tests
 make vet        # go vet for this OS and every agent target
-make run        # start the built console, data in .dev/console (does not build)
+make run        # start the built console in the background, data in .dev/console (does not build)
+make stop       # stop the console started by `make run`
 make desktop    # native-window console app for this machine (CGO; see "Desktop app")
 make run-desktop  # open the built desktop app, data in ~/.proctornode (does not build)
 make dist       # release binaries, extension zip and SHA256SUMS in dist/

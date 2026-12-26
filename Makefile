@@ -19,7 +19,7 @@ AGENT_TARGETS   := windows/amd64 windows/arm64 linux/amd64 linux/arm64
 # has no build for the host, skip them with `make LEGACY_ARCHS=`.
 LEGACY_ARCHS    := amd64 386
 
-.PHONY: all web build agents test test-ext vet loadtest run run-desktop run-agent dist bundles extension desktop clean
+.PHONY: all web build agents test test-ext vet loadtest run stop run-desktop run-agent dist bundles extension desktop clean
 
 all: build
 
@@ -62,12 +62,36 @@ loadtest:
 		-mutexprofile mutex-80.pprof -mutexprofilefraction 5 -blockprofile block-80.pprof -blockprofilerate 100000 ./internal/server
 
 # The run targets never build: run `make` first after changing code.
-## run: console with a throwaway data dir in ./.dev
+# `run` starts the console in the background; `stop` finds it by its command line, so there is no
+# PID file to go stale. The pattern is anchored so it can't match the shell running the recipe.
+CONSOLE_PID := pgrep -f '^\./bin/proctornode-console --data-dir \.dev/console$$'
+CONSOLE_OUT := .dev/console.out
+
+## run: console in the background with a throwaway data dir in ./.dev (output in .dev/console.out)
 run:
 	@[ -x bin/proctornode-console ] || { echo "bin/proctornode-console is missing: run 'make' first" >&2; exit 1; }
-	./bin/proctornode-console --data-dir .dev/console
+	@pid=$$($(CONSOLE_PID)); [ -z "$$pid" ] || { echo "the console is already running (PID $$pid): run 'make stop' first" >&2; exit 1; }
+	@mkdir -p .dev; rm -f $(CONSOLE_OUT); (umask 077; : > $(CONSOLE_OUT)); \
+	nohup ./bin/proctornode-console --data-dir .dev/console > $(CONSOLE_OUT) 2>&1 < /dev/null & pid=$$!; \
+	n=0; until grep -q '^Open in a browser:' $(CONSOLE_OUT); do \
+		kill -0 $$pid 2>/dev/null || { cat $(CONSOLE_OUT); echo "the console did not start" >&2; exit 1; }; \
+		n=$$((n+1)); [ $$n -le 50 ] || { cat $(CONSOLE_OUT); echo "the console (PID $$pid) is not ready after 10 s; see $(CONSOLE_OUT)" >&2; exit 1; }; \
+		sleep 0.2; \
+	done; \
+	sleep 0.2; cat $(CONSOLE_OUT); \
+	echo "Running in the background (PID $$pid). Output: $(CONSOLE_OUT). Stop it with 'make stop'."
 
-## run-desktop: open the desktop app (data in ~/.proctornode; stop `make run` first, both
+## stop: stop the console started by `make run`
+stop:
+	@pid=$$($(CONSOLE_PID)); [ -n "$$pid" ] || { echo "the console is not running"; exit 0; }; \
+	kill $$pid || exit 1; \
+	n=0; while $(CONSOLE_PID) >/dev/null; do \
+		n=$$((n+1)); [ $$n -le 50 ] || { echo "the console (PID $$pid) is still running after 10 s" >&2; exit 1; }; \
+		sleep 0.2; \
+	done; \
+	echo "console stopped"
+
+## run-desktop: open the desktop app (data in ~/.proctornode; run `make stop` first, both
 ## listen on :8443). It serves the agents beside it, so they are copied from bin/.
 run-desktop:
 	@ls dist/desktop/ProctorNode-$(DESKTOP_OS)-$(DESKTOP_ARCH)* bin/proctornode-agent-* >/dev/null 2>&1 || \

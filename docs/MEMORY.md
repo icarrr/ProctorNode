@@ -25,6 +25,8 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   To add one, create the next number. There is no down-migration.
 - **`make` builds everything, the `run` targets build nothing (2026-12-25, user's choice).** Windows 7 agents used to be
   opt-in through `GO_WIN7` and were skipped unnoticed. The desktop app stays apart (`make desktop`): it needs CGO.
+- **`make run` runs the console in the background, `make stop` ends it (2026-12-26, user's choice).** Found by command
+  line (`pgrep`), not a PID file. `run` refuses when one is already running, so an old binary never stays up unnoticed.
 - Build: Makefile only; no GoReleaser. Releases are made with `make dist bundles` from `release.yml` (see Public website).
 
 ## Desktop app (2026-11-29)
