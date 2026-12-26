@@ -10,11 +10,14 @@ import (
 	"time"
 	"unsafe"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/icarrr/proctornode/internal/protocol"
 )
 
 var procGetWindowRect = user32.NewProc("GetWindowRect")
 var procIsWindow = user32.NewProc("IsWindow")
+var procGetGuiResources = user32.NewProc("GetGuiResources")
 
 func newTestDesktop(t *testing.T) *winDesktop {
 	t.Helper()
@@ -47,6 +50,34 @@ func TestDesktopCaptureIsNotBlack(t *testing.T) {
 	}
 	if lit == 0 {
 		t.Fatal("captured image is entirely black")
+	}
+}
+
+// A resolution change or a failed frame rebuilds the capture bitmap; that must
+// keep working and must not leak GDI objects.
+func TestDesktopCaptureRebuild(t *testing.T) {
+	d := newTestDesktop(t)
+	gdiObjects := func() int {
+		n, _, _ := procGetGuiResources.Call(uintptr(windows.CurrentProcess()), 0 /* GR_GDIOBJECTS */)
+		return int(n)
+	}
+	var before int
+	for i := range 30 {
+		if _, err := d.Capture(); err != nil {
+			t.Fatalf("capture %d: %v", i, err)
+		}
+		if i == 0 {
+			before = gdiObjects()
+		}
+		if i < 29 {
+			capturer.mu.Lock()
+			capturer.release()
+			capturer.mu.Unlock()
+		}
+	}
+	// A little slack for objects the UI thread may create meanwhile.
+	if after := gdiObjects(); before == 0 || after > before+5 {
+		t.Fatalf("GDI objects went from %d to %d over 29 rebuilds", before, after)
 	}
 }
 

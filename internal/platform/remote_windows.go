@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"runtime"
 	"sync"
 	"unsafe"
 
@@ -13,16 +14,16 @@ import (
 )
 
 var (
-	procGetDC                  = user32.NewProc("GetDC")
-	procReleaseDC              = user32.NewProc("ReleaseDC")
-	procSendInput              = user32.NewProc("SendInput")
-	procGetCursorPos           = user32.NewProc("GetCursorPos")
-	procCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
-	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
-	procBitBlt                 = gdi32.NewProc("BitBlt")
-	procGetDIBits              = gdi32.NewProc("GetDIBits")
-	procDeleteDC               = gdi32.NewProc("DeleteDC")
-	procCreateSolidBrush       = gdi32.NewProc("CreateSolidBrush")
+	procGetDC              = user32.NewProc("GetDC")
+	procReleaseDC          = user32.NewProc("ReleaseDC")
+	procSendInput          = user32.NewProc("SendInput")
+	procGetCursorPos       = user32.NewProc("GetCursorPos")
+	procCreateCompatibleDC = gdi32.NewProc("CreateCompatibleDC")
+	procCreateDIBSection   = gdi32.NewProc("CreateDIBSection")
+	procBitBlt             = gdi32.NewProc("BitBlt")
+	procGdiFlush           = gdi32.NewProc("GdiFlush")
+	procDeleteDC           = gdi32.NewProc("DeleteDC")
+	procCreateSolidBrush   = gdi32.NewProc("CreateSolidBrush")
 )
 
 const (
@@ -96,7 +97,7 @@ type gdiCapturer struct {
 	w, h   int32
 	memDC  uintptr
 	bitmap uintptr
-	buf    []byte
+	buf    []byte // the bitmap's own pixels (BGRA), owned by GDI
 }
 
 var capturer gdiCapturer
@@ -105,6 +106,9 @@ func (d *winDesktop) Capture() (*image.RGBA, error) {
 	c := &capturer
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// ReleaseDC must run on the thread that called GetDC, and GDI batches per thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 
 	x, y, w, h := virtualScreen()
 	if w <= 0 || h <= 0 {
@@ -118,28 +122,17 @@ func (d *winDesktop) Capture() (*image.RGBA, error) {
 
 	if c.memDC == 0 || c.w != w || c.h != h {
 		c.release()
-		c.memDC, _, _ = procCreateCompatibleDC.Call(screen)
-		c.bitmap, _, _ = procCreateCompatibleBitmap.Call(screen, uintptr(w), uintptr(h))
-		if c.memDC == 0 || c.bitmap == 0 {
+		if err := c.alloc(screen, w, h); err != nil {
 			c.release()
-			return nil, errors.New("cannot allocate capture bitmap")
+			return nil, err
 		}
-		procSelectObject.Call(c.memDC, c.bitmap)
-		c.w, c.h = w, h
-		c.buf = make([]byte, int(w)*int(h)*4)
 	}
 	if r, _, _ := procBitBlt.Call(c.memDC, 0, 0, uintptr(w), uintptr(h), screen, uintptr(x), uintptr(y), srcCopy|captureBlt); r == 0 {
 		// Happens on the secure desktop (UAC prompt, Ctrl+Alt+Del, lock screen).
+		c.release() // the next attempt starts with new GDI objects
 		return nil, errors.New("screen not available (secure desktop or locked workstation)")
 	}
-	bi := struct {
-		H      bitmapInfoHeader
-		Colors [1]uint32
-	}{H: bitmapInfoHeader{Width: w, Height: -h /* top-down */, Planes: 1, BitCount: 32, Compression: dibRGB}}
-	bi.H.Size = uint32(unsafe.Sizeof(bi.H))
-	if r, _, _ := procGetDIBits.Call(c.memDC, c.bitmap, 0, uintptr(h), uintptr(unsafe.Pointer(&c.buf[0])), uintptr(unsafe.Pointer(&bi)), dibRGB); r == 0 {
-		return nil, errors.New("GetDIBits failed")
-	}
+	procGdiFlush.Call() // finish drawing before reading the pixels
 
 	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
 	src, dst := c.buf, img.Pix
@@ -149,14 +142,42 @@ func (d *winDesktop) Capture() (*image.RGBA, error) {
 	return img, nil
 }
 
-func (c *gdiCapturer) release() {
-	if c.bitmap != 0 {
-		procDeleteObject.Call(c.bitmap)
-		c.bitmap = 0
+// alloc creates the memory DC and a DIB section, a bitmap whose pixels are
+// readable at c.buf. That avoids GetDIBits, which may fail on a bitmap that is
+// selected into a DC. On error the caller releases what was created.
+func (c *gdiCapturer) alloc(screen uintptr, w, h int32) error {
+	if c.memDC, _, _ = procCreateCompatibleDC.Call(screen); c.memDC == 0 {
+		return errors.New("CreateCompatibleDC failed")
 	}
+	bi := struct {
+		H      bitmapInfoHeader
+		Colors [1]uint32
+	}{H: bitmapInfoHeader{Width: w, Height: -h /* top-down */, Planes: 1, BitCount: 32}}
+	bi.H.Size = uint32(unsafe.Sizeof(bi.H))
+	var bits unsafe.Pointer
+	var err error
+	c.bitmap, _, err = procCreateDIBSection.Call(screen, uintptr(unsafe.Pointer(&bi)), dibRGB, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if c.bitmap == 0 || bits == nil {
+		return fmt.Errorf("CreateDIBSection %dx%d: %v", w, h, err)
+	}
+	if r, _, _ := procSelectObject.Call(c.memDC, c.bitmap); r == 0 {
+		return errors.New("SelectObject failed for the capture bitmap")
+	}
+	c.w, c.h = w, h
+	c.buf = unsafe.Slice((*byte)(bits), int(w)*int(h)*4)
+	return nil
+}
+
+func (c *gdiCapturer) release() {
+	c.buf = nil // freed with the bitmap
+	// DC first: a bitmap must not be deleted while selected into one.
 	if c.memDC != 0 {
 		procDeleteDC.Call(c.memDC)
 		c.memDC = 0
+	}
+	if c.bitmap != 0 {
+		procDeleteObject.Call(c.bitmap)
+		c.bitmap = 0
 	}
 }
 

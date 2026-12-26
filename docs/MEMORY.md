@@ -200,6 +200,8 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
 - **Deviation from the plan:** capabilities are static per platform (Windows and Linux: lock, screen,
   input). Runtime problems such as Wayland, no session or a missing helper show up as
   `telemetry.lock_note` or `screen.info.error`, instead of a dynamic capabilities event.
+- **Windows capture reads a DIB section, not `GetDIBits`** (2026-12-26). `GetDIBits` must not be used on a bitmap
+  selected into a DC; a client reported "GetDIBits failed", and the cached objects made every retry fail too.
 
 ## Keep awake (2026-11-27)
 - **Operator toggle** per device, selection or room: the actions `keep_awake`/`allow_sleep`. The desired state is
