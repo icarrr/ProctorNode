@@ -23,7 +23,7 @@ type Thresholds struct {
 	MemPercent   float64       // …or this…
 	DiskPercent  float64       // …or this (disk is instant, no sustain)
 	Sustain      time.Duration // …for at least this long (CPU/RAM)
-	OfflineAfter time.Duration // no heartbeat for this long = offline
+	OfflineAfter time.Duration // nothing received for this long = offline
 }
 
 // DefaultThresholds: warning at CPU/RAM > 90% for 60s or disk > 95%,
@@ -38,17 +38,17 @@ var DefaultThresholds = Thresholds{
 
 // presence is the live state of one connected agent.
 type presence struct {
-	connected     bool
-	lastHeartbeat time.Time
-	telemetry     *protocol.Telemetry
-	overSince     time.Time // when CPU/RAM first exceeded the threshold; zero if not over
-	status        Status
-	skewMs        *int64
+	connected bool
+	lastSeen  time.Time // last heartbeat or screen data
+	telemetry *protocol.Telemetry
+	overSince time.Time // when CPU/RAM first exceeded the threshold; zero if not over
+	status    Status
+	skewMs    *int64
 }
 
 // ComputeStatus derives the status from presence. Pure, for tests.
 func ComputeStatus(p presence, now time.Time, th Thresholds) Status {
-	if !p.connected || now.Sub(p.lastHeartbeat) > th.OfflineAfter {
+	if !p.connected || now.Sub(p.lastSeen) > th.OfflineAfter {
 		return StatusOffline
 	}
 	if p.telemetry != nil && p.telemetry.DiskPercent > th.DiskPercent {
@@ -85,7 +85,7 @@ func (r *Registry) notify(id string) {
 // Connected marks a device online.
 func (r *Registry) Connected(id string) {
 	r.mu.Lock()
-	r.devices[id] = &presence{connected: true, lastHeartbeat: r.Now(), status: StatusOnline}
+	r.devices[id] = &presence{connected: true, lastSeen: r.Now(), status: StatusOnline}
 	r.mu.Unlock()
 	r.notify(id)
 }
@@ -107,7 +107,7 @@ func (r *Registry) Heartbeat(id string, t protocol.Telemetry) {
 		r.mu.Unlock()
 		return // heartbeat from a connection we already dropped
 	}
-	p.lastHeartbeat = now
+	p.lastSeen = now
 	p.telemetry = &t
 	if t.Time != 0 {
 		skew := t.Time - now.UnixMilli() // LAN latency is negligible against the 5 s limit
@@ -123,6 +123,17 @@ func (r *Registry) Heartbeat(id string, t protocol.Telemetry) {
 	p.status = ComputeStatus(*p, now, r.Thresholds)
 	r.mu.Unlock()
 	r.notify(id) // telemetry changed: always push
+}
+
+// Touch records that a device sent something other than a heartbeat: on a slow
+// link heartbeats can be late while screen data still arrives.
+// The next Sweep or heartbeat updates the status.
+func (r *Registry) Touch(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p, ok := r.devices[id]; ok {
+		p.lastSeen = r.Now()
+	}
 }
 
 // Sweep re-evaluates every device; call it periodically so silent

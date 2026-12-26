@@ -24,6 +24,8 @@ const (
 	TypeResult    = "result"  // agent → console, reply to a command (same ID)
 	TypeEvent     = "event"   // agent → console, unsolicited status (progress, state)
 	TypeInput     = "input"   // console → agent, remote-control input (no reply)
+
+	TypeScreenAck = "screen.ack" // console → agent, ScreenAck (only if Welcome.ScreenAck)
 )
 
 // Command actions.
@@ -345,8 +347,18 @@ type Telemetry struct {
 type Welcome struct {
 	DeviceName        string `json:"device_name"`
 	Approved          bool   `json:"approved"`
-	HeartbeatInterval int    `json:"heartbeat_interval"`  // seconds
-	StopHash          string `json:"stop_hash,omitempty"` // SHA-256 of the code that stopping the agent takes
+	HeartbeatInterval int    `json:"heartbeat_interval"`   // seconds
+	StopHash          string `json:"stop_hash,omitempty"`  // SHA-256 of the code that stopping the agent takes
+	ScreenAck         bool   `json:"screen_ack,omitempty"` // the console acks screen data, so the agent can pace it
+}
+
+// ScreenAckEvery is how many bytes of binary messages the console receives
+// between two acks.
+const ScreenAckEvery = 32 << 10
+
+// ScreenAck tells the agent how much screen data arrived.
+type ScreenAck struct {
+	Bytes int64 `json:"bytes"` // total of all binary messages on this connection
 }
 
 // ErrorPayload carries a machine-readable code and a human message.

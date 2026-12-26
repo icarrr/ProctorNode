@@ -125,11 +125,11 @@ func TestComputeStatus(t *testing.T) {
 		want Status
 	}{
 		{"disconnected", presence{}, StatusOffline},
-		{"stale heartbeat", presence{connected: true, lastHeartbeat: now.Add(-20 * time.Second)}, StatusOffline},
-		{"healthy", presence{connected: true, lastHeartbeat: now, telemetry: tel(20, 40, 50)}, StatusOnline},
-		{"cpu spike not sustained", presence{connected: true, lastHeartbeat: now, telemetry: tel(99, 40, 50), overSince: now.Add(-10 * time.Second)}, StatusOnline},
-		{"cpu sustained", presence{connected: true, lastHeartbeat: now, telemetry: tel(99, 40, 50), overSince: now.Add(-61 * time.Second)}, StatusWarning},
-		{"disk full", presence{connected: true, lastHeartbeat: now, telemetry: tel(10, 10, 97)}, StatusWarning},
+		{"stale heartbeat", presence{connected: true, lastSeen: now.Add(-20 * time.Second)}, StatusOffline},
+		{"healthy", presence{connected: true, lastSeen: now, telemetry: tel(20, 40, 50)}, StatusOnline},
+		{"cpu spike not sustained", presence{connected: true, lastSeen: now, telemetry: tel(99, 40, 50), overSince: now.Add(-10 * time.Second)}, StatusOnline},
+		{"cpu sustained", presence{connected: true, lastSeen: now, telemetry: tel(99, 40, 50), overSince: now.Add(-61 * time.Second)}, StatusWarning},
+		{"disk full", presence{connected: true, lastSeen: now, telemetry: tel(10, 10, 97)}, StatusWarning},
 	}
 	for _, c := range cases {
 		if got := ComputeStatus(c.p, now, th); got != c.want {
@@ -160,6 +160,14 @@ func TestRegistryLifecycle(t *testing.T) {
 		t.Fatalf("sustained CPU: %s", d.Status)
 	}
 
+	// Screen data alone keeps a device online while its heartbeats are late.
+	clock = clock.Add(14 * time.Second)
+	r.Touch("d1")
+	clock = clock.Add(14 * time.Second)
+	if r.Sweep(); !r.IsOnline("d1") {
+		t.Fatal("offline although screen data arrived 14 s ago")
+	}
+
 	// Silent connection goes offline on sweep.
 	clock = clock.Add(20 * time.Second)
 	if changed := r.Sweep(); len(changed) != 1 {
@@ -171,6 +179,7 @@ func TestRegistryLifecycle(t *testing.T) {
 
 	r.Disconnected("d1")
 	r.Heartbeat("d1", protocol.Telemetry{}) // ignored, no panic
+	r.Touch("d1")
 	r.Annotate(&d)
 	if d.Online || d.Telemetry != nil {
 		t.Fatalf("after disconnect: %+v", d)

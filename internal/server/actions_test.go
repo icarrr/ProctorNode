@@ -100,7 +100,7 @@ func (h *harness) connectAgent(t *testing.T, machineID string, caps protocol.Cap
 func (h *harness) connectAgentHello(t *testing.T, machineID string, hello protocol.Hello, approve bool, reply func(protocol.Command) *protocol.Result) *fakeAgent {
 	t.Helper()
 	ctx := context.Background()
-	id, devToken, err := h.srv.Devices.Register(ctx, device.Registration{MachineID: machineID, Hostname: machineID})
+	id, devToken, err := h.srv.Devices.Register(ctx, device.Registration{MachineID: machineID, Hostname: machineID, AgentType: "native"})
 	if err != nil {
 		t.Fatal(err)
 	}

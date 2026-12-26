@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"encoding/binary"
 	"image"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,6 +44,13 @@ func (d *recordingDesktop) Lock(m string) error {
 func (d *recordingDesktop) Unlock() error { return os.WriteFile(d.path, []byte("unlocked"), 0o644) }
 func (d *recordingDesktop) Close() error  { return nil }
 func (d *recordingDesktop) Capture() (*image.RGBA, error) {
+	if os.Getenv("PN_FAKE_NOISE") == "1" { // every tile changes and compresses badly, like a playing video
+		img := image.NewRGBA(image.Rect(0, 0, 640, 384))
+		for i := 0; i+8 <= len(img.Pix); i += 8 {
+			binary.LittleEndian.PutUint64(img.Pix[i:], rand.Uint64())
+		}
+		return img, nil
+	}
 	return image.NewRGBA(image.Rect(0, 0, 320, 200)), nil
 }
 

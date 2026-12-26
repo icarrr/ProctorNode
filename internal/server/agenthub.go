@@ -43,7 +43,9 @@ func (h *agentHub) add(id string, c *websocket.Conn) {
 	h.conns[id] = c
 	h.mu.Unlock()
 	if old != nil {
-		old.Close(websocket.StatusPolicyViolation, "replaced by a newer connection")
+		// Not inline: the old connection is usually dead, and Close waits up to 10 s
+		// for its answer while the device would still show as offline.
+		go old.Close(websocket.StatusPolicyViolation, "replaced by a newer connection")
 	}
 }
 
@@ -91,6 +93,7 @@ func (s *Server) sendWelcome(ctx context.Context, d device.Device) {
 		DeviceName:        d.Name,
 		Approved:          d.Approved,
 		HeartbeatInterval: int(HeartbeatInterval.Seconds()),
+		ScreenAck:         d.AgentType == "native",
 	}
 	// The code is the same on every device and its hash can be cracked offline, so
 	// not to pending machines (anyone can register) or browser agents (a student
@@ -225,12 +228,14 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		s.pushExamPolicy(d)
 	}
 
+	var screenBytes, acked int64
+	var readErr error // why the connection ended
 	defer func() {
 		if s.agents.remove(d.ID, c) {
 			s.Registry.Disconnected(d.ID)
 			s.onAgentScreenDisconnect(d.ID)
 			s.Devices.TouchLastSeen(contextBG(), d.ID, time.Now())
-			log.Info("agent disconnected")
+			log.Info("agent disconnected", "err", readErr)
 		}
 	}()
 
@@ -240,10 +245,21 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		typ, msg, err := c.Read(readCtx)
 		cancel()
 		if err != nil {
+			readErr = err
 			return
 		}
 		if typ == websocket.MessageBinary {
+			s.Registry.Touch(d.ID)
 			s.onScreenFrame(d.ID, msg)
+			screenBytes += int64(len(msg))
+			if d.AgentType == "native" && screenBytes-acked >= protocol.ScreenAckEvery {
+				acked = screenBytes
+				if b, err := protocol.Encode(protocol.TypeScreenAck, "", protocol.ScreenAck{Bytes: acked}); err == nil {
+					wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+					c.Write(wctx, websocket.MessageText, b) // if this fails, so does the next read
+					cancel()
+				}
+			}
 			continue
 		}
 		env, err := protocol.Decode(msg)

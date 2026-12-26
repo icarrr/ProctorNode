@@ -58,12 +58,13 @@ type Agent struct {
 
 	mu     sync.Mutex
 	conn   *websocket.Conn // current console connection, nil while disconnected
+	tiles  *tileWindow     // paces screen tiles on conn
 	client *http.Client    // pinned HTTPS client for the console
 }
 
-func (a *Agent) setConn(c *websocket.Conn, client *http.Client) {
+func (a *Agent) setConn(c *websocket.Conn, client *http.Client, tiles *tileWindow) {
 	a.mu.Lock()
-	a.conn = c
+	a.conn, a.tiles = c, tiles
 	if client != nil {
 		a.client = client
 	}
@@ -325,9 +326,11 @@ func (a *Agent) connect(ctx context.Context, client *http.Client, st State) erro
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(1 << 20)
-	a.setConn(c, client)
+	tiles := newTileWindow()
+	a.setConn(c, client, tiles)
 	defer func() {
-		a.setConn(nil, nil)
+		a.setConn(nil, nil, nil)
+		tiles.close() // first: the helper can't obey while a tile blocks its pipe
 		// Nobody can be watching or controlling through a dead connection.
 		a.sup.SetScreen(nil)
 		a.sup.Send(helperipc.TRemoteEnd, nil)
@@ -340,7 +343,7 @@ func (a *Agent) connect(ctx context.Context, client *http.Client, st State) erro
 	interval := 5 * time.Second
 	welcomed := make(chan protocol.Welcome, 1)
 	readErr := make(chan error, 1)
-	go func() { readErr <- a.readLoop(ctx, c, welcomed) }()
+	go func() { readErr <- a.readLoop(ctx, c, tiles, welcomed) }()
 
 	collectTelemetry() // prime the CPU delta
 	t := time.NewTicker(interval)
@@ -372,7 +375,7 @@ func (a *Agent) connect(ctx context.Context, client *http.Client, st State) erro
 	}
 }
 
-func (a *Agent) readLoop(ctx context.Context, c *websocket.Conn, welcomed chan<- protocol.Welcome) error {
+func (a *Agent) readLoop(ctx context.Context, c *websocket.Conn, tiles *tileWindow, welcomed chan<- protocol.Welcome) error {
 	for {
 		_, msg, err := c.Read(ctx)
 		if err != nil {
@@ -388,6 +391,9 @@ func (a *Agent) readLoop(ctx context.Context, c *websocket.Conn, welcomed chan<-
 			var w protocol.Welcome
 			if env.DecodePayload(&w) != nil {
 				continue
+			}
+			if w.ScreenAck {
+				tiles.enable()
 			}
 			if st, err := a.Store.Load(); err == nil && w.StopHash != "" && w.StopHash != st.StopHash {
 				if _, err := a.Store.Update(func(s *State) { s.StopHash = w.StopHash }); err != nil {
@@ -405,6 +411,11 @@ func (a *Agent) readLoop(ctx context.Context, c *websocket.Conn, welcomed chan<-
 			}
 		case protocol.TypeCommand:
 			go a.handleCommand(ctx, c, env)
+		case protocol.TypeScreenAck:
+			var ack protocol.ScreenAck
+			if env.DecodePayload(&ack) == nil {
+				tiles.ack(ack.Bytes)
+			}
 		case protocol.TypeInput:
 			var ev protocol.InputEvent
 			if env.DecodePayload(&ev) == nil && a.sup != nil {
@@ -496,12 +507,15 @@ func (a *Agent) forwardHelperFrame(f helperipc.Frame) {
 	switch {
 	case f.Kind == helperipc.KindBinary:
 		a.mu.Lock()
-		c := a.conn
+		c, tiles := a.conn, a.tiles
 		a.mu.Unlock()
-		if c == nil {
+		if c == nil || !tiles.wait(len(f.Bin)) {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// A write that times out closes the whole connection, so a slow link must
+		// not reach this limit. Heartbeats and the console's read limit notice a
+		// dead one.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		c.Write(ctx, websocket.MessageBinary, f.Bin)
 	case f.Type == helperipc.TScreenInfo:

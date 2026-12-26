@@ -50,7 +50,7 @@ func newTestAgent(t *testing.T, serverURL string) *Agent {
 	}
 	store.Save(State{ServerURL: serverURL, DeviceID: "dev1", DeviceToken: "tok"})
 	a := &Agent{Store: store, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), FilesDir: t.TempDir()}
-	a.setConn(nil, http.DefaultClient)
+	a.setConn(nil, http.DefaultClient, nil)
 	return a
 }
 

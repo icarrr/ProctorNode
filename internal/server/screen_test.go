@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/icarrr/proctornode/internal/audit"
+	"github.com/icarrr/proctornode/internal/device"
 	"github.com/icarrr/proctornode/internal/protocol"
 	"github.com/icarrr/proctornode/internal/remote"
 )
@@ -113,6 +115,68 @@ func TestScreenRelayAndProfiles(t *testing.T) {
 	pc.next(t, screenStart(640))
 	thumb.conn.Close(websocket.StatusNormalClosure, "")
 	pc.next(t, func(c protocol.Command) bool { return c.Action == protocol.ActionScreenStop })
+}
+
+// agentRead returns the payload of the next message of type typ.
+func agentRead(t *testing.T, c *websocket.Conn, typ string, v any) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for {
+		_, msg, err := c.Read(ctx)
+		if err != nil {
+			t.Fatalf("waiting for %s: %v", typ, err)
+		}
+		if env, _ := protocol.Decode(msg); env.Type == typ {
+			if err := env.DecodePayload(v); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+}
+
+// TestAgentScreenAckAndReplacement: the console acks screen data, and a new
+// connection is welcomed at once although the old one no longer answers.
+func TestAgentScreenAckAndReplacement(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	id, token, err := h.srv.Devices.Register(ctx, device.Registration{MachineID: "pc-1", Hostname: "pc-1", AgentType: "native"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := func() *websocket.Conn {
+		c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(h.ts.URL, "http")+"/api/agent/ws", &websocket.DialOptions{
+			HTTPHeader: http.Header{"Authorization": {"Bearer " + id + ":" + token}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		b, _ := protocol.Encode(protocol.TypeHello, "", protocol.Hello{Hostname: "pc-1", AgentType: "native"})
+		c.Write(ctx, websocket.MessageText, b)
+		var w protocol.Welcome
+		agentRead(t, c, protocol.TypeWelcome, &w)
+		if !w.ScreenAck {
+			t.Fatal("welcome does not announce screen acks")
+		}
+		return c
+	}
+	dial() // never read again: like a PC whose network dropped
+	c := dial()
+
+	half := make([]byte, protocol.ScreenAckEvery/2+1)
+	copy(half, protocol.FrameHeader{Kind: protocol.FrameScreenTile}.MarshalBinary())
+	for range 2 {
+		if err := c.Write(ctx, websocket.MessageBinary, half); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ack protocol.ScreenAck
+	agentRead(t, c, protocol.TypeScreenAck, &ack)
+	if ack.Bytes != int64(2*len(half)) {
+		t.Fatalf("acked %d bytes, sent %d", ack.Bytes, 2*len(half))
+	}
 }
 
 func TestScreenRejectsUnsupportedAndUnknown(t *testing.T) {

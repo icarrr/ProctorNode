@@ -550,6 +550,18 @@ machines (see README). The ChromeOS extension needs a managed Chromebook.
   console PC.
 - **Not tuned yet:** stream quality and the 2048-message viewer queue, which can lag by seconds on a slow link.
   Measure through a real tunnel first.
+- **Screen data is paced by acks (2026-12-26).** Four Windows PCs behind one tunnel uplink dropped 25 times in 28
+  minutes while Chromebooks (≤2 fps) stayed up. A tile write had a 5 s limit, and `coder/websocket` closes the whole
+  connection when a write times out; heartbeats also queued behind buffered tiles. Reproduced by
+  `TestScreenOnSlowLinkStaysOnline` (32 KB/s proxy).
+  - The console sends `screen.ack` (running total) every **32 KB**; the agent holds tiles while more than **128 KB**
+    is unacked. That blocks the helper's pipe, so it captures fewer frames instead of queueing old ones. 128 KB is
+    about 2.5 MB/s at 50 ms round trip, and 4 s of lag at 32 KB/s. Raise it only with a measured need.
+  - `Welcome.ScreenAck` announces it, so old agents and old consoles still work together. Native agents only: the
+    Chromebook agent already sends ≤2 fps.
+  - Screen data counts as a sign of life (`Registry.Touch`); the 15 s offline limit is unchanged.
+  - "agent disconnected" in the console log now has the reason (`err`).
+  - Still open: a cheaper profile (smaller, lower quality) for slow links. Measure on the real PCs first.
 
 ## Installable web app and bulk remove (2026-12-26)
 - **Install only, no service worker (user's choice):** the console is useless offline, and a cached UI could outlive

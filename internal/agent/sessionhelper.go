@@ -289,9 +289,6 @@ func (s *streamer) loop(quit, done chan struct{}) {
 		}
 		enc.Quality = p.Quality
 		key := s.keyframe.Swap(false) || time.Since(lastKey) >= refreshEvery
-		if key {
-			lastKey = time.Now()
-		}
 		tiles, err := enc.Encode(frame, key)
 		if err == nil {
 			for _, t := range tiles {
@@ -299,6 +296,11 @@ func (s *streamer) loop(quit, done chan struct{}) {
 					return // service gone
 				}
 			}
+		}
+		if key {
+			// Counted from the end: on a slow link a full frame can take longer than
+			// refreshEvery to send, and the next one would be full again, forever.
+			lastKey = time.Now()
 		}
 		if wait(quit, time.Second/time.Duration(p.FPS)-time.Since(started)) {
 			return
